@@ -45,13 +45,12 @@ fun ComprehensiveReportScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     fun loadReport() {
-        val mid = meetingId.toLongOrNull()
-        if (mid != null) {
+        if (meetingId.isNotBlank()) {
             isLoading = true
             errorMessage = null
             coroutineScope.launch {
                 try {
-                    when (val result = meetingRepository.getComprehensiveReport(mid)) {
+                    when (val result = meetingRepository.getComprehensiveReport(meetingId)) {
                         is com.developer_rahul.meetmind_ai.core.network.model.NetworkResult.Success -> {
                             report = result.data
                         }
@@ -68,7 +67,7 @@ fun ComprehensiveReportScreen(
             }
         } else {
             isLoading = false
-            errorMessage = "Invalid meeting ID"
+            errorMessage = "Invalid meeting identifier"
         }
     }
 
@@ -84,19 +83,16 @@ fun ComprehensiveReportScreen(
         errorMessage = errorMessage,
         onRetry = { loadReport() },
         onUpdateTaskStatus = { taskId, newStatus ->
-            val mid = meetingId.toLongOrNull()
-            if (mid != null) {
-                report = report?.let { r ->
-                    val updatedAll = r.allWorkAssignments.map { if (it.id == taskId) it.copy(status = newStatus) else it }
-                    val updatedMine = r.myAssignedTasks.map { if (it.id == taskId) it.copy(status = newStatus) else it }
-                    val updatedBreakdown = r.userTaskBreakdown.mapValues { (_, list) ->
-                        list.map { if (it.id == taskId) it.copy(status = newStatus) else it }
-                    }
-                    r.copy(allWorkAssignments = updatedAll, myAssignedTasks = updatedMine, userTaskBreakdown = updatedBreakdown)
+            report = report?.let { r ->
+                val updatedAll = r.allWorkAssignments.map { if (it.id == taskId) it.copy(status = newStatus) else it }
+                val updatedMine = r.myAssignedTasks.map { if (it.id == taskId) it.copy(status = newStatus) else it }
+                val updatedBreakdown = r.userTaskBreakdown.mapValues { (_, list) ->
+                    list.map { if (it.id == taskId) it.copy(status = newStatus) else it }
                 }
-                coroutineScope.launch {
-                    intelligenceRepository.updateActionItemStatus(mid, taskId, newStatus)
-                }
+                r.copy(allWorkAssignments = updatedAll, myAssignedTasks = updatedMine, userTaskBreakdown = updatedBreakdown)
+            }
+            coroutineScope.launch {
+                intelligenceRepository.updateActionItemStatus(meetingId, taskId, newStatus)
             }
         },
         onViewTranscript = onViewTranscript

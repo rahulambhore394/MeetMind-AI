@@ -50,21 +50,28 @@ public class TranslationWebSocketController {
 
         try {
             if (message.targetLanguage() != null && !message.targetLanguage().isBlank()) {
+                Long uid = currentUser != null ? currentUser.getId() : (long) Math.abs(speaker != null ? speaker.hashCode() : 1);
+                preferenceService.setUserLanguagePreference(meetingId, uid, message.targetLanguage());
+            }
+
+            // Always process across all active target languages in the meeting so all participants receive translations
+            translationService.processLiveTranscriptSegment(
+                    meetingId,
+                    message.segmentId(),
+                    message.sourceText(),
+                    message.sourceLanguage(),
+                    speaker,
+                    message.timestamp()
+            );
+
+            // Also guarantee that the speaker's requested targetLanguage is translated and broadcasted
+            if (message.targetLanguage() != null && !message.targetLanguage().isBlank()) {
                 translationService.translateAndBroadcast(
                         meetingId,
                         message.segmentId(),
                         message.sourceText(),
                         message.sourceLanguage(),
                         message.targetLanguage(),
-                        speaker,
-                        message.timestamp()
-                );
-            } else {
-                translationService.processLiveTranscriptSegment(
-                        meetingId,
-                        message.segmentId(),
-                        message.sourceText(),
-                        message.sourceLanguage(),
                         speaker,
                         message.timestamp()
                 );

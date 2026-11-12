@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
 
 class ConfigureAiRepViewModel(
     private val meetingRepository: MeetingRepository,
-    private val representativeRepository: LiveRepresentativeRepository
+    private val representativeRepository: LiveRepresentativeRepository,
+    private val initialMeetingId: Long? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ConfigureAiRepUiState())
@@ -22,6 +23,33 @@ class ConfigureAiRepViewModel(
 
     init {
         loadUpcomingMeetings()
+        if (initialMeetingId != null && initialMeetingId > 0L) {
+            loadExistingRepresentative(initialMeetingId)
+        }
+    }
+
+    private fun loadExistingRepresentative(meetingId: Long) {
+        viewModelScope.launch {
+            val mResult = meetingRepository.getMeeting(meetingId)
+            if (mResult is NetworkResult.Success) {
+                _uiState.update { it.copy(selectedMeeting = mResult.data) }
+            }
+
+            val result = representativeRepository.getRepresentative(meetingId)
+            if (result is NetworkResult.Success) {
+                val rep = result.data
+                _uiState.update {
+                    it.copy(
+                        representative = rep,
+                        monitoredTopics = rep.monitoredTopics.joinToString(", "),
+                        monitoredQuestions = rep.monitoredQuestions.joinToString(", "),
+                        importantPeople = rep.importantPeople.joinToString(", "),
+                        avatarPhotoBase64 = rep.avatarUrl,
+                        predefinedQaList = rep.predefinedQa
+                    )
+                }
+            }
+        }
     }
 
     private fun loadUpcomingMeetings() {
@@ -31,8 +59,23 @@ class ConfigureAiRepViewModel(
             when (result) {
                 is NetworkResult.Success -> {
                     val meetingsList: List<Meeting> = result.data
-                    val upcoming = meetingsList.filter { it.status == MeetingStatus.SCHEDULED }
-                    _uiState.update { it.copy(upcomingMeetings = upcoming, isLoadingMeetings = false) }
+                    val upcoming = meetingsList.filter { 
+                        it.status == MeetingStatus.SCHEDULED || it.status == MeetingStatus.LIVE 
+                    }
+                    val validMeetings = if (upcoming.isNotEmpty()) upcoming else meetingsList
+                    val preselected = if (initialMeetingId != null && initialMeetingId > 0L) {
+                        meetingsList.firstOrNull { it.id == initialMeetingId }
+                    } else {
+                        _uiState.value.selectedMeeting ?: validMeetings.firstOrNull()
+                    }
+
+                    _uiState.update { 
+                        it.copy(
+                            upcomingMeetings = validMeetings, 
+                            selectedMeeting = preselected ?: it.selectedMeeting,
+                            isLoadingMeetings = false
+                        ) 
+                    }
                 }
                 is NetworkResult.Error -> {
                     _uiState.update { it.copy(isLoadingMeetings = false, error = result.error.message) }
@@ -44,8 +87,13 @@ class ConfigureAiRepViewModel(
         }
     }
 
+    fun setError(msg: String?) {
+        _uiState.update { it.copy(error = msg) }
+    }
+
     fun selectMeeting(meeting: Meeting) {
-        _uiState.update { it.copy(selectedMeeting = meeting) }
+        _uiState.update { it.copy(selectedMeeting = meeting, error = null) }
+        loadExistingRepresentative(meeting.id)
     }
 
     fun updateTopics(topics: String) {
@@ -88,10 +136,14 @@ class ConfigureAiRepViewModel(
     }
 
     fun saveConfiguration() {
-        val meetingId = _uiState.value.selectedMeeting?.id ?: return
+        val meetingId = _uiState.value.selectedMeeting?.id
+        if (meetingId == null || meetingId <= 0L) {
+            _uiState.update { it.copy(error = "Please select a target meeting for the AI Proxy.") }
+            return
+        }
         
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true) }
+            _uiState.update { it.copy(isSaving = true, error = null) }
             val topics = _uiState.value.monitoredTopics.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             val questions = _uiState.value.monitoredQuestions.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             val people = _uiState.value.importantPeople.split(",").map { it.trim() }.filter { it.isNotEmpty() }

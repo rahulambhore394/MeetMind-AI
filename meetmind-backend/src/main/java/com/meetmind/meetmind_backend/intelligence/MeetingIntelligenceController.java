@@ -2,6 +2,8 @@ package com.meetmind.meetmind_backend.intelligence;
 
 import com.meetmind.meetmind_backend.intelligence.dto.ComprehensiveMeetingReportDto;
 import com.meetmind.meetmind_backend.intelligence.dto.MeetingReportSummaryDto;
+import com.meetmind.meetmind_backend.meeting.Meeting;
+import com.meetmind.meetmind_backend.meeting.MeetingRepository;
 import com.meetmind.meetmind_backend.user.User;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,9 +18,31 @@ import java.util.Map;
 public class MeetingIntelligenceController {
 
     private final MeetingIntelligenceService intelligenceService;
+    private final MeetingRepository meetingRepository;
 
-    public MeetingIntelligenceController(MeetingIntelligenceService intelligenceService) {
+    public MeetingIntelligenceController(
+            MeetingIntelligenceService intelligenceService,
+            MeetingRepository meetingRepository
+    ) {
         this.intelligenceService = intelligenceService;
+        this.meetingRepository = meetingRepository;
+    }
+
+    private Long resolveMeetingId(String meetingIdOrCode) {
+        if (meetingIdOrCode == null || meetingIdOrCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Meeting identifier is required");
+        }
+        String clean = meetingIdOrCode.trim();
+        try {
+            Long numericId = Long.parseLong(clean);
+            if (meetingRepository.existsById(numericId)) {
+                return numericId;
+            }
+        } catch (NumberFormatException ignored) {}
+
+        return meetingRepository.findByMeetingCode(clean)
+                .map(Meeting::getId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meeting not found with code or id: " + clean));
     }
 
     @GetMapping("/api/meetings/reports/all")
@@ -32,137 +56,149 @@ public class MeetingIntelligenceController {
 
     @GetMapping("/api/meetings/{meetingId}/comprehensive-report")
     public ResponseEntity<ComprehensiveMeetingReportDto> getComprehensiveReport(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        ComprehensiveMeetingReportDto report = intelligenceService.getComprehensiveReport(meetingId, user);
+        Long id = resolveMeetingId(meetingId);
+        ComprehensiveMeetingReportDto report = intelligenceService.getComprehensiveReport(id, user);
         return ResponseEntity.ok(report);
     }
 
     @GetMapping("/api/meetings/{meetingId}/intelligence")
     public ResponseEntity<MeetingIntelligenceService.SummaryDetailView> getIntelligenceSummary(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        MeetingIntelligenceService.SummaryDetailView summary = intelligenceService.getSummaryDetail(meetingId, user);
+        Long id = resolveMeetingId(meetingId);
+        MeetingIntelligenceService.SummaryDetailView summary = intelligenceService.getSummaryDetail(id, user);
         return ResponseEntity.ok(summary);
     }
 
     @GetMapping("/api/meetings/{meetingId}/decisions")
     public ResponseEntity<List<String>> listDecisions(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        List<String> decisions = intelligenceService.listDecisions(meetingId, user);
+        Long id = resolveMeetingId(meetingId);
+        List<String> decisions = intelligenceService.listDecisions(id, user);
         return ResponseEntity.ok(decisions);
     }
 
     @PostMapping("/api/meetings/{meetingId}/decisions")
     public ResponseEntity<List<String>> addDecision(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @RequestBody Map<String, String> body,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
+        Long id = resolveMeetingId(meetingId);
         String decisionText = body != null ? body.get("decision") : null;
         if (decisionText == null && body != null) {
             decisionText = body.get("text");
         }
-        List<String> decisions = intelligenceService.addDecision(meetingId, decisionText, user);
+        List<String> decisions = intelligenceService.addDecision(id, decisionText, user);
         return ResponseEntity.ok(decisions);
     }
 
     @DeleteMapping("/api/meetings/{meetingId}/decisions/{decisionIndex}")
     public ResponseEntity<List<String>> deleteDecision(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @PathVariable int decisionIndex,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        List<String> decisions = intelligenceService.deleteDecision(meetingId, decisionIndex, user);
+        Long id = resolveMeetingId(meetingId);
+        List<String> decisions = intelligenceService.deleteDecision(id, decisionIndex, user);
         return ResponseEntity.ok(decisions);
     }
 
     @GetMapping("/api/meetings/{meetingId}/chapters")
     public ResponseEntity<List<TopicChapter>> listChapters(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        List<TopicChapter> chapters = intelligenceService.listChapters(meetingId, user);
+        Long id = resolveMeetingId(meetingId);
+        List<TopicChapter> chapters = intelligenceService.listChapters(id, user);
         return ResponseEntity.ok(chapters);
     }
 
     @GetMapping("/api/meetings/{meetingId}/parking-lot")
     public ResponseEntity<List<ParkingQuestion>> listParkingLot(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        List<ParkingQuestion> items = intelligenceService.listParkingQuestions(meetingId, user);
+        Long id = resolveMeetingId(meetingId);
+        List<ParkingQuestion> items = intelligenceService.listParkingQuestions(id, user);
         return ResponseEntity.ok(items);
     }
 
     @PostMapping("/api/meetings/{meetingId}/parking-lot")
     public ResponseEntity<List<ParkingQuestion>> addParkingQuestion(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @RequestBody Map<String, String> body,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
+        Long id = resolveMeetingId(meetingId);
         String question = body != null ? body.get("question") : null;
         String askedBy = body != null ? body.get("askedBy") : null;
         String status = body != null ? body.get("status") : "UNANSWERED";
-        List<ParkingQuestion> items = intelligenceService.addParkingQuestion(meetingId, question, askedBy, status, user);
+        List<ParkingQuestion> items = intelligenceService.addParkingQuestion(id, question, askedBy, status, user);
         return ResponseEntity.ok(items);
     }
 
     @PatchMapping("/api/meetings/{meetingId}/parking-lot/{questionIndex}")
     public ResponseEntity<List<ParkingQuestion>> updateParkingQuestion(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @PathVariable int questionIndex,
             @RequestBody Map<String, String> body,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
+        Long id = resolveMeetingId(meetingId);
         String status = body != null ? body.get("status") : null;
         String notes = body != null ? body.get("notes") : null;
-        List<ParkingQuestion> items = intelligenceService.updateParkingQuestionStatus(meetingId, questionIndex, status, notes, user);
+        List<ParkingQuestion> items = intelligenceService.updateParkingQuestionStatus(id, questionIndex, status, notes, user);
         return ResponseEntity.ok(items);
     }
 
     @DeleteMapping("/api/meetings/{meetingId}/parking-lot/{questionIndex}")
     public ResponseEntity<List<ParkingQuestion>> deleteParkingQuestion(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @PathVariable int questionIndex,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        List<ParkingQuestion> items = intelligenceService.deleteParkingQuestion(meetingId, questionIndex, user);
+        Long id = resolveMeetingId(meetingId);
+        List<ParkingQuestion> items = intelligenceService.deleteParkingQuestion(id, questionIndex, user);
         return ResponseEntity.ok(items);
     }
 
     @GetMapping("/api/meetings/{meetingId}/action-items")
     public ResponseEntity<List<ActionItem>> listActionItems(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
-        List<ActionItem> actionItems = intelligenceService.listActionItems(meetingId, user);
+        Long id = resolveMeetingId(meetingId);
+        List<ActionItem> actionItems = intelligenceService.listActionItems(id, user);
         return ResponseEntity.ok(actionItems);
     }
 
     @PatchMapping("/api/meetings/{meetingId}/action-items/{actionItemId}")
     public ResponseEntity<ActionItem> updateActionItemStatus(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @PathVariable Long actionItemId,
             @RequestBody Map<String, Object> body,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
+        Long id = resolveMeetingId(meetingId);
         String statusStr = null;
         if (body != null) {
             if (body.containsKey("status") && body.get("status") != null) {
@@ -191,18 +227,19 @@ public class MeetingIntelligenceController {
             }
         }
 
-        ActionItem updated = intelligenceService.updateActionItemStatus(meetingId, actionItemId, status, user);
+        ActionItem updated = intelligenceService.updateActionItemStatus(id, actionItemId, status, user);
         return ResponseEntity.ok(updated);
     }
 
     @PostMapping({"/api/meetings/{meetingId}/intelligence/generate", "/api/meetings/{meetingId}/intelligence/analyze"})
     public ResponseEntity<MeetingIntelligenceService.SummaryDetailView> triggerAnalysis(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @RequestParam(value = "transcriptId", required = false) Long queryTranscriptId,
             @RequestBody(required = false) Map<String, Object> requestBody,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
+        Long id = resolveMeetingId(meetingId);
         Long transcriptId = queryTranscriptId;
         if (transcriptId == null && requestBody != null && requestBody.containsKey("transcriptId")) {
             Object raw = requestBody.get("transcriptId");
@@ -215,31 +252,32 @@ public class MeetingIntelligenceController {
             }
         }
 
-        if (transcriptId != null) {
+        if (transcriptId != null && transcriptId > 0) {
             try {
-                MeetingIntelligenceService.SummaryDetailView summary = intelligenceService.triggerAnalysis(meetingId, transcriptId, user);
+                MeetingIntelligenceService.SummaryDetailView summary = intelligenceService.triggerAnalysis(id, transcriptId, user);
                 return ResponseEntity.ok(summary);
             } catch (Exception e) {
                 // fallback to auto-generation
             }
         }
 
-        intelligenceService.autoGenerateSummaryOnMeetingEnd(meetingId);
-        return ResponseEntity.ok(intelligenceService.getSummaryDetail(meetingId, user));
+        intelligenceService.autoGenerateSummaryOnMeetingEnd(id);
+        return ResponseEntity.ok(intelligenceService.getSummaryDetail(id, user));
     }
 
     @PostMapping("/api/meetings/{meetingId}/assistant/ask")
     public ResponseEntity<Map<String, String>> askAssistant(
-            @PathVariable Long meetingId,
+            @PathVariable String meetingId,
             @RequestBody Map<String, String> body,
             Authentication authentication
     ) {
         User user = extractUser(authentication);
+        Long id = resolveMeetingId(meetingId);
         String question = body != null ? body.get("question") : null;
         if (question == null || question.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question cannot be blank");
         }
-        String answer = intelligenceService.askMeetingAssistant(meetingId, question, user);
+        String answer = intelligenceService.askMeetingAssistant(id, question, user);
         return ResponseEntity.ok(Map.of("question", question, "answer", answer));
     }
 

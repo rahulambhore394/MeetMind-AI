@@ -426,8 +426,23 @@ class MeetingWebSocketManager(
         stompClient?.unsubscribe("/topic/users/$userId/notifications")
     }
 
-    fun sendTranslationRequest(meetingId: Long, sourceText: String, sourceLanguage: String, targetLanguage: String? = null) {
-        val dto = LiveTranslateRequestDto(sourceText, sourceLanguage, targetLanguage ?: "", System.currentTimeMillis())
+    fun sendTranslationRequest(
+        meetingId: Long,
+        sourceText: String,
+        sourceLanguage: String,
+        targetLanguage: String? = null,
+        speaker: String? = null
+    ) {
+        val currentUserName = speaker?.takeIf { it.isNotBlank() }
+            ?: tokenProvider.getUserName()?.takeIf { it.isNotBlank() }
+            ?: "User"
+        val dto = LiveTranslateRequestDto(
+            sourceText = sourceText,
+            sourceLanguage = sourceLanguage,
+            targetLanguage = targetLanguage ?: "",
+            timestamp = System.currentTimeMillis(),
+            speaker = currentUserName
+        )
         val body = json.encodeToString(LiveTranslateRequestDto.serializer(), dto)
         stompClient?.send("/app/meetings/$meetingId/translate", body)
     }

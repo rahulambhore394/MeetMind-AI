@@ -161,6 +161,10 @@ class RealMeetingRepository(
     }
 
     override suspend fun getComprehensiveReport(meetingId: Long): NetworkResult<ComprehensiveReportDto> {
+        return getComprehensiveReport(meetingId.toString())
+    }
+
+    override suspend fun getComprehensiveReport(meetingId: String): NetworkResult<ComprehensiveReportDto> {
         return try {
             val response = meetingApiService.getComprehensiveReport(meetingId)
             NetworkResult.Success(response)

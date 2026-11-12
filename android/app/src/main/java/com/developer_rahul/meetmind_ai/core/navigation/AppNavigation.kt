@@ -314,8 +314,10 @@ fun AppNavigation(navController: NavHostController) {
         composable(
             Screen.AiRepresentativeConfig.route,
             arguments = listOf(navArgument("meetingId") { defaultValue = "" })
-        ) {
+        ) { backStackEntry ->
+            val mid = backStackEntry.arguments?.getString("meetingId") ?: ""
             AiRepConfigScreen(
+                meetingId = mid,
                 onBack = { navController.popBackStack() },
                 onSuccess = { navController.popBackStack() }
             )

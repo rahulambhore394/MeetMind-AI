@@ -1,9 +1,13 @@
 package com.developer_rahul.meetmind_ai.feature.recording.presentation
 
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.developer_rahul.meetmind_ai.MeetMindApplication
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.network.model.NetworkResult
@@ -51,6 +56,8 @@ fun RecordingPlayerScreen(
     var meetingTitle by remember { mutableStateOf("Meeting Recording #$recordingId") }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPosition by remember { mutableFloatStateOf(0f) }
+    var isVideoRecording by remember { mutableStateOf(false) }
+    var surfaceHolderRef by remember { mutableStateOf<SurfaceHolder?>(null) }
 
     // Pulsing animation for audio waves
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
@@ -77,7 +84,7 @@ fun RecordingPlayerScreen(
         }
     }
 
-    // Load Audio File and Setup MediaPlayer
+    // Load Recording File (Video or Audio) and Setup MediaPlayer
     LaunchedEffect(recordingId, meetingId) {
         isLoading = true
         errorMessage = null
@@ -90,25 +97,46 @@ fun RecordingPlayerScreen(
                 // 1. Check cache for locally saved recording from this session
                 val cacheDir = context.cacheDir
                 val candidateFiles = cacheDir.listFiles()?.filter { file ->
-                    file.name.contains("recording_audio_${meetIdLong}") ||
-                    file.name.contains("recording_${recIdLong}") ||
-                    file.name.contains("download_rec_${recIdLong}")
+                    (file.name.contains("recording_${meetIdLong}") ||
+                     file.name.contains("recording_audio_${meetIdLong}") ||
+                     file.name.contains("recording_${recIdLong}") ||
+                     file.name.contains("download_rec_${recIdLong}")) &&
+                    (file.name.endsWith(".mp4") || file.name.endsWith(".m4a"))
                 }?.sortedByDescending { it.lastModified() }
 
-                var audioFile = candidateFiles?.firstOrNull { it.exists() && it.length() > 0 }
+                var targetFile = candidateFiles?.firstOrNull { it.exists() && it.length() > 0 }
 
                 // 2. If not found locally in cache, download from backend
-                if (audioFile == null || audioFile.length() == 0L) {
-                    val dest = File(cacheDir, "download_rec_${recIdLong}.m4a")
-                    val downloadResult = appContainer.recordingRepository.downloadRecording(meetIdLong, recIdLong, dest)
-                    if (downloadResult is NetworkResult.Success && dest.exists() && dest.length() > 0) {
-                        audioFile = dest
+                if (targetFile == null || targetFile.length() == 0L) {
+                    val destMp4 = File(cacheDir, "download_rec_${recIdLong}.mp4")
+                    val downloadResult = appContainer.recordingRepository.downloadRecording(meetIdLong, recIdLong, destMp4)
+                    if (downloadResult is NetworkResult.Success && destMp4.exists() && destMp4.length() > 0) {
+                        targetFile = destMp4
+                    } else {
+                        // Fallback check if it was downloaded as m4a
+                        val destM4a = File(cacheDir, "download_rec_${recIdLong}.m4a")
+                        val dlM4a = appContainer.recordingRepository.downloadRecording(meetIdLong, recIdLong, destM4a)
+                        if (dlM4a is NetworkResult.Success && destM4a.exists() && destM4a.length() > 0) {
+                            targetFile = destM4a
+                        }
                     }
                 }
 
-                if (audioFile != null && audioFile.exists() && audioFile.length() > 0) {
+                if (targetFile != null && targetFile.exists() && targetFile.length() > 0) {
+                    var hasVideo = false
+                    try {
+                        val retriever = MediaMetadataRetriever()
+                        retriever.setDataSource(targetFile.absolutePath)
+                        val videoMeta = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+                        hasVideo = videoMeta == "yes"
+                        retriever.release()
+                    } catch (e: Exception) {
+                        android.util.Log.w("RecordingPlayer", "Could not probe video metadata: ${e.message}")
+                        hasVideo = targetFile.name.endsWith(".mp4")
+                    }
+
                     val player = MediaPlayer().apply {
-                        setDataSource(audioFile.absolutePath)
+                        setDataSource(targetFile.absolutePath)
                         prepare()
                         setOnCompletionListener {
                             isPlaying = false
@@ -117,20 +145,26 @@ fun RecordingPlayerScreen(
                     }
 
                     withContext(Dispatchers.Main) {
+                        isVideoRecording = hasVideo
                         mediaPlayer = player
+                        if (surfaceHolderRef != null && surfaceHolderRef?.surface?.isValid == true) {
+                            try {
+                                player.setDisplay(surfaceHolderRef)
+                            } catch (_: Exception) {}
+                        }
                         durationMs = player.duration.coerceAtLeast(1)
                         isLoading = false
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        errorMessage = "Audio recording file is currently processing or unavailable."
+                        errorMessage = "Recording file is currently processing or unavailable."
                         isLoading = false
                     }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("RecordingPlayer", "Error preparing player", e)
                 withContext(Dispatchers.Main) {
-                    errorMessage = e.message ?: "Failed to load audio recording"
+                    errorMessage = e.message ?: "Failed to load recording"
                     isLoading = false
                 }
             }
@@ -153,6 +187,7 @@ fun RecordingPlayerScreen(
     DisposableEffect(Unit) {
         onDispose {
             try {
+                mediaPlayer?.setDisplay(null)
                 mediaPlayer?.stop()
                 mediaPlayer?.release()
                 mediaPlayer = null
@@ -204,34 +239,40 @@ fun RecordingPlayerScreen(
         ) {
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Audio Visualizer Card
+            // Video / Audio Visualizer Card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp),
+                    .height(260.dp),
                 shape = MaterialTheme.shapes.extraLarge,
-                color = ElevatedSurface,
+                color = if (isVideoRecording) Color.Black else ElevatedSurface,
                 border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),
                 shadowElevation = 8.dp
             ) {
+                val boxBgModifier = if (isVideoRecording) {
+                    Modifier.background(Color.Black)
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                ElectricIndigo.copy(alpha = 0.25f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    ElectricIndigo.copy(alpha = 0.25f),
-                                    Color.Transparent
-                                )
-                            )
-                        ),
+                        .clip(MaterialTheme.shapes.extraLarge)
+                        .then(boxBgModifier),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isLoading) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator(color = ElectricIndigo, strokeWidth = 3.dp)
                             Spacer(Modifier.height(16.dp))
-                            Text("Loading recording audio...", style = Typography.bodyMedium, color = TextSecondary)
+                            Text("Loading recording...", style = Typography.bodyMedium, color = TextSecondary)
                         }
                     } else if (errorMessage != null) {
                         Column(
@@ -242,8 +283,75 @@ fun RecordingPlayerScreen(
                             Spacer(Modifier.height(12.dp))
                             Text(errorMessage ?: "", style = Typography.bodyMedium, color = TextPrimary)
                         }
+                    } else if (isVideoRecording) {
+                        // Video Player Surface
+                        AndroidView(
+                            factory = { ctx ->
+                                SurfaceView(ctx).apply {
+                                    holder.addCallback(object : SurfaceHolder.Callback {
+                                        override fun surfaceCreated(holder: SurfaceHolder) {
+                                            surfaceHolderRef = holder
+                                            try {
+                                                mediaPlayer?.setDisplay(holder)
+                                            } catch (_: Exception) {}
+                                        }
+
+                                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                            surfaceHolderRef = holder
+                                            try {
+                                                mediaPlayer?.setDisplay(holder)
+                                            } catch (_: Exception) {}
+                                        }
+
+                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                            surfaceHolderRef = null
+                                            try {
+                                                mediaPlayer?.setDisplay(null)
+                                            } catch (_: Exception) {}
+                                        }
+                                    })
+                                }
+                            },
+                            update = { _ ->
+                                if (surfaceHolderRef != null && surfaceHolderRef?.surface?.isValid == true) {
+                                    try {
+                                        mediaPlayer?.setDisplay(surfaceHolderRef)
+                                    } catch (_: Exception) {}
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable {
+                                    mediaPlayer?.let { player ->
+                                        if (player.isPlaying) {
+                                            player.pause()
+                                            isPlaying = false
+                                        } else {
+                                            player.start()
+                                            isPlaying = true
+                                        }
+                                    }
+                                }
+                        )
+
+                        // Play overlay indicator if paused
+                        if (!isPlaying) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
+                        }
                     } else {
-                        // Dynamic waveform visualization
+                        // Dynamic waveform visualization for audio-only
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -289,7 +397,10 @@ fun RecordingPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusChip(text = "RECORDING #$recordingId", color = ElectricIndigo)
-                    StatusChip(text = "AUDIO HD", color = NeonCyan)
+                    StatusChip(
+                        text = if (isVideoRecording) "VIDEO HD" else "AUDIO HD",
+                        color = if (isVideoRecording) NeonCyan else EmeraldGreen
+                    )
                 }
             }
 

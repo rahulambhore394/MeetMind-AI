@@ -10,7 +10,7 @@ import kotlinx.coroutines.launch
 
 class MeetingIntelligenceViewModel(
     private val intelligenceRepository: IntelligenceRepository,
-    private val meetingId: Long
+    private val meetingId: String
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MeetingIntelligenceUiState())
@@ -22,7 +22,9 @@ class MeetingIntelligenceViewModel(
     }
 
     private fun observeIntelligenceEvents() {
-        intelligenceRepository.subscribeToIntelligence(meetingId)
+        meetingId.toLongOrNull()?.let { numId ->
+            intelligenceRepository.subscribeToIntelligence(numId)
+        }
         viewModelScope.launch {
             intelligenceRepository.intelligenceEvents.collect { event ->
                 val type = event["type"]
@@ -89,6 +91,59 @@ class MeetingIntelligenceViewModel(
                 }
                 else -> {
                     _uiState.update { it.copy(isLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun askAssistant(question: String) {
+        val clean = question.trim()
+        if (clean.isBlank()) return
+
+        val optimistic = AssistantMessage(
+            id = System.currentTimeMillis().toString(),
+            question = clean,
+            answer = "",
+            isLoading = true
+        )
+
+        _uiState.update { it.copy(
+            isAskingAssistant = true,
+            assistantError = null,
+            assistantHistory = it.assistantHistory + optimistic
+        ) }
+
+        viewModelScope.launch {
+            when (val result = intelligenceRepository.askAssistant(meetingId, clean)) {
+                is NetworkResult.Success -> {
+                    _uiState.update { current ->
+                        val updatedHistory = current.assistantHistory.map {
+                            if (it.question == clean && it.isLoading) {
+                                it.copy(answer = result.data, isLoading = false)
+                            } else it
+                        }
+                        current.copy(
+                            isAskingAssistant = false,
+                            assistantHistory = updatedHistory
+                        )
+                    }
+                }
+                is NetworkResult.Error -> {
+                    _uiState.update { current ->
+                        val updatedHistory = current.assistantHistory.map {
+                            if (it.question == clean && it.isLoading) {
+                                it.copy(answer = "Could not fetch AI response: ${result.error.message}", isLoading = false)
+                            } else it
+                        }
+                        current.copy(
+                            isAskingAssistant = false,
+                            assistantHistory = updatedHistory,
+                            assistantError = result.error.message
+                        )
+                    }
+                }
+                else -> {
+                    _uiState.update { it.copy(isAskingAssistant = false) }
                 }
             }
         }
@@ -251,13 +306,26 @@ class MeetingIntelligenceViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        intelligenceRepository.unsubscribeFromIntelligence(meetingId)
+        meetingId.toLongOrNull()?.let { numId ->
+            intelligenceRepository.unsubscribeFromIntelligence(numId)
+        }
     }
 }
+
+data class AssistantMessage(
+    val id: String = "",
+    val question: String = "",
+    val answer: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
+    val isLoading: Boolean = false
+)
 
 data class MeetingIntelligenceUiState(
     val isLoading: Boolean = false,
     val summary: SummaryDetailResponseDto? = null,
     val status: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val assistantHistory: List<AssistantMessage> = emptyList(),
+    val isAskingAssistant: Boolean = false,
+    val assistantError: String? = null
 )

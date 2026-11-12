@@ -18,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,8 +48,7 @@ public class LiveTranslationService {
             MeetingRepository meetingRepository,
             ParticipantRepository participantRepository,
             TranscriptRepository transcriptRepository,
-            TranscriptSegmentRepository segmentRepository
-    ) {
+            TranscriptSegmentRepository segmentRepository) {
         this.provider = provider;
         this.translationRepository = translationRepository;
         this.preferenceService = preferenceService;
@@ -60,7 +60,8 @@ public class LiveTranslationService {
     }
 
     /**
-     * Translates a single text segment into a specific target language, persists it,
+     * Translates a single text segment into a specific target language, persists
+     * it,
      * and broadcasts it to the corresponding language-specific STOMP topic.
      */
     @Transactional
@@ -71,8 +72,7 @@ public class LiveTranslationService {
             String sourceLanguage,
             String targetLanguage,
             String speaker,
-            Long timestamp
-    ) throws TranslationException {
+            Long timestamp) throws TranslationException {
 
         if (meetingId == null) {
             throw new TranslationException("Meeting ID cannot be null");
@@ -93,7 +93,8 @@ public class LiveTranslationService {
         }
 
         // Idempotency: Skip if already translated for this segment & target language
-        if (segmentId != null && translationRepository.existsByTranscriptSegmentIdAndTargetLanguage(segmentId, tgtLang)) {
+        if (segmentId != null
+                && translationRepository.existsByTranscriptSegmentIdAndTargetLanguage(segmentId, tgtLang)) {
             log.info("LiveTranslationService: Duplicate translation for segment {} and lang {}. Skipping.",
                     segmentId, tgtLang);
             List<LiveTranslation> existing = translationRepository.findByTranscriptSegmentId(segmentId);
@@ -137,8 +138,7 @@ public class LiveTranslationService {
                 saved.getSourceText(),
                 saved.getTranslatedText(),
                 saved.getSpeaker(),
-                saved.getTimestamp()
-        );
+                saved.getTimestamp());
 
         try {
             messagingTemplate.convertAndSend(destination, dto);
@@ -151,7 +151,8 @@ public class LiveTranslationService {
     }
 
     /**
-     * Translates a live transcript segment to all active requested target languages in the meeting.
+     * Translates a live transcript segment to all active requested target languages
+     * in the meeting.
      */
     @Transactional
     public List<LiveTranslation> processLiveTranscriptSegment(
@@ -160,8 +161,7 @@ public class LiveTranslationService {
             String sourceText,
             String sourceLanguage,
             String speaker,
-            Long timestamp
-    ) {
+            Long timestamp) {
         if (segmentId == null && sourceText != null && !sourceText.isBlank()) {
             try {
                 String srcLang = sourceLanguage != null ? sourceLanguage.trim().toLowerCase() : "en";
@@ -171,11 +171,14 @@ public class LiveTranslationService {
             }
         }
 
-        Set<String> activeTargetLanguages = preferenceService.getActiveTargetLanguages(meetingId);
-        if (activeTargetLanguages == null || activeTargetLanguages.isEmpty()) {
-            // Default to English if no specific preferences are registered
-            activeTargetLanguages = Set.of("en");
+        Set<String> activeTargetLanguages = new HashSet<>();
+        Set<String> registeredPrefs = preferenceService.getActiveTargetLanguages(meetingId);
+        if (registeredPrefs != null) {
+            activeTargetLanguages.addAll(registeredPrefs);
         }
+        // Always include default English so non-regional or default listeners receive
+        // translations
+        activeTargetLanguages.add("en");
 
         List<LiveTranslation> results = new ArrayList<>();
         for (String targetLang : activeTargetLanguages) {
@@ -187,8 +190,7 @@ public class LiveTranslationService {
                         sourceLanguage,
                         targetLang,
                         speaker,
-                        timestamp
-                );
+                        timestamp);
                 if (translation != null) {
                     results.add(translation);
                 }
@@ -205,12 +207,14 @@ public class LiveTranslationService {
             String sourceText,
             String sourceLanguage,
             String speaker,
-            Long timestamp
-    ) {
-        if (meetingId == null || sourceText == null || sourceText.isBlank()) return null;
+            Long timestamp) {
+        if (meetingId == null || sourceText == null || sourceText.isBlank())
+            return null;
 
         MeetingTranscript transcript = transcriptRepository.findByMeetingId(meetingId).stream()
-                .filter(t -> t.getStatus() == TranscriptionStatus.PROCESSING || t.getStatus() == TranscriptionStatus.PENDING || t.getStatus() == TranscriptionStatus.COMPLETED)
+                .filter(t -> t.getStatus() == TranscriptionStatus.PROCESSING
+                        || t.getStatus() == TranscriptionStatus.PENDING
+                        || t.getStatus() == TranscriptionStatus.COMPLETED)
                 .findFirst()
                 .orElseGet(() -> {
                     MeetingTranscript t = new MeetingTranscript();
@@ -236,7 +240,8 @@ public class LiveTranslationService {
         segment = segmentRepository.save(segment);
 
         String full = transcript.getFullText();
-        String updatedFull = (full == null || full.isBlank()) ? sourceText.trim() : full.trim() + " " + sourceText.trim();
+        String updatedFull = (full == null || full.isBlank()) ? sourceText.trim()
+                : full.trim() + " " + sourceText.trim();
         transcript.setFullText(updatedFull);
         transcriptRepository.save(transcript);
 
@@ -251,16 +256,15 @@ public class LiveTranslationService {
                             "text", segment.getText(),
                             "startMs", segment.getStartMs(),
                             "endMs", segment.getEndMs(),
-                            "timestamp", System.currentTimeMillis()
-                    )
-            );
+                            "timestamp", System.currentTimeMillis()));
         }
 
         if (aiProxySpeechService != null) {
             try {
                 aiProxySpeechService.handleIncomingChatMessage(meetingId, null, segment.getSpeaker(), sourceText);
             } catch (Exception e) {
-                log.warn("LiveTranslationService: Failed to trigger AI Proxy speech check for transcript: {}", e.getMessage());
+                log.warn("LiveTranslationService: Failed to trigger AI Proxy speech check for transcript: {}",
+                        e.getMessage());
             }
         }
 
@@ -306,6 +310,6 @@ public class LiveTranslationService {
             String sourceText,
             String translatedText,
             String speaker,
-            Long timestamp
-    ) {}
+            Long timestamp) {
+    }
 }

@@ -90,13 +90,14 @@ public class AiRepresentativeService {
         AiRepresentative rep = representativeRepository.findByMeetingIdAndOwnerId(meetingId, owner.getId())
                 .orElseGet(AiRepresentative::new);
 
-        if (rep.getStatus() == RepresentativeStatus.ACTIVE || rep.getStatus() == RepresentativeStatus.COMPLETED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot modify representative in " + rep.getStatus() + " status");
-        }
+        Meeting meeting = meetingRepository.findById(meetingId).orElse(null);
+        boolean isLiveMeeting = meeting != null && meeting.getStatus() == com.meetmind.meetmind_backend.meeting.MeetingStatus.LIVE;
 
         rep.setMeetingId(meetingId);
         rep.setOwnerId(owner.getId());
-        rep.setStatus(RepresentativeStatus.SCHEDULED);
+        if (rep.getStatus() == null || rep.getStatus() == RepresentativeStatus.COMPLETED || rep.getStatus() == RepresentativeStatus.CANCELLED) {
+            rep.setStatus(isLiveMeeting ? RepresentativeStatus.ACTIVE : RepresentativeStatus.SCHEDULED);
+        }
         rep.setMonitoredTopicsJson(toJson(monitoredTopics));
         rep.setMonitoredQuestionsJson(toJson(monitoredQuestions));
         rep.setImportantPeopleJson(toJson(importantPeople));
@@ -111,8 +112,11 @@ public class AiRepresentativeService {
         }
 
         rep = representativeRepository.save(rep);
-        log.info("AiRepresentativeService: Created representative {} for owner {} in meeting {} (avatarPresent={}, qaCount={})",
-                rep.getId(), owner.getId(), meetingId, rep.getAvatarUrl() != null, predefinedQa != null ? predefinedQa.size() : 0);
+        if (isLiveMeeting) {
+            activateForMeeting(meetingId);
+        }
+        log.info("AiRepresentativeService: Created/updated representative {} for owner {} in meeting {} (status={}, avatarPresent={}, qaCount={})",
+                rep.getId(), owner.getId(), meetingId, rep.getStatus(), rep.getAvatarUrl() != null, predefinedQa != null ? predefinedQa.size() : 0);
         return rep;
     }
 

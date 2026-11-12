@@ -45,9 +45,9 @@ data class ComprehensiveReportDto(
 
 @Serializable
 data class ActionItemDto(
-    val id: Long,
-    val meetingId: Long,
-    val description: String,
+    val id: Long = 0L,
+    val meetingId: Long = 0L,
+    val description: String = "",
     val assignedUser: String? = null,
     val dueDate: String? = null,
     val confidence: Double = 0.9,

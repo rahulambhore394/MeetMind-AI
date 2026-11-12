@@ -7,6 +7,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
 public class MeetingEndedEventListener {
@@ -20,6 +22,7 @@ public class MeetingEndedEventListener {
 
     @Async
     @EventListener
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleMeetingEnded(SpringMeetingEndedEvent event) {
         log.info("MeetingEndedEventListener: Received SpringMeetingEndedEvent for meeting {}. Auto-generating summary report.", event.getMeetingId());
         try {

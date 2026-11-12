@@ -259,8 +259,13 @@ public class HybridMeetingIntelligenceProvider implements MeetingIntelligencePro
     }
 
     private String cleanJsonFences(String text) {
-        if (text == null) return "{}";
+        if (text == null || text.isBlank()) return "{}";
         String trimmed = text.trim();
+        int firstBrace = trimmed.indexOf('{');
+        int lastBrace = trimmed.lastIndexOf('}');
+        if (firstBrace != -1 && lastBrace > firstBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1).trim();
+        }
         if (trimmed.startsWith("```json")) {
             trimmed = trimmed.substring(7);
         } else if (trimmed.startsWith("```")) {

@@ -136,14 +136,36 @@ class LiveTranslationViewModel(
 
     fun setTargetLanguage(languageCode: String) {
         val oldLang = _uiState.value.selectedTargetLanguage
-        if (oldLang == languageCode) return
         translationRepository.unsubscribeFromSubtitles(activeMeetingId, oldLang)
 
-        _uiState.update { it.copy(selectedTargetLanguage = languageCode) }
-
-        if (_uiState.value.subtitlesEnabled) {
-            translationRepository.subscribeToSubtitles(activeMeetingId, languageCode)
+        // If source language is still default English, adapt it to match user's selected regional language
+        val currentSource = _uiState.value.sourceLanguage
+        val newSourceLang = if (currentSource == "en-US" || currentSource == "en") {
+            when (languageCode.lowercase().take(2)) {
+                "mr" -> "mr-IN"
+                "hi" -> "hi-IN"
+                "gu" -> "gu-IN"
+                "es" -> "es-ES"
+                "fr" -> "fr-FR"
+                "de" -> "de-DE"
+                "ja" -> "ja-JP"
+                else -> currentSource
+            }
+        } else {
+            currentSource
         }
+
+        _uiState.update {
+            it.copy(
+                selectedTargetLanguage = languageCode,
+                sourceLanguage = newSourceLang,
+                subtitlesEnabled = true,
+                audioTranslationEnabled = true,
+                error = null
+            )
+        }
+        translationRepository.subscribeToSubtitles(activeMeetingId, languageCode)
+        startLiveTranscription()
 
         viewModelScope.launch {
             translationRepository.setLanguagePreference(activeMeetingId, languageCode)
@@ -167,12 +189,13 @@ class LiveTranslationViewModel(
                                 consecutiveErrors = 0
                                 val spoken = result.text.trim()
                                 if (spoken.isNotEmpty()) {
-                                    Log.d(TAG, "Spoken speech final: '$spoken'")
+                                    val speakerName = currentUserName.ifBlank { "You" }
+                                    Log.d(TAG, "Spoken speech final ($speakerName): '$spoken'")
                                     // Instantly show local speaking subtitle in the overlay
                                     val optimisticSubtitle = Subtitle(
                                         id = System.currentTimeMillis(),
                                         meetingId = activeMeetingId,
-                                        speaker = "You",
+                                        speaker = speakerName,
                                         originalText = spoken,
                                         translatedText = spoken,
                                         sourceLanguage = _uiState.value.sourceLanguage,
@@ -187,22 +210,22 @@ class LiveTranslationViewModel(
                                     translationRepository.sendLiveSpeech(
                                         meetingId = activeMeetingId,
                                         text = spoken,
-                                        sourceLanguage = _uiState.value.sourceLanguage
+                                        sourceLanguage = _uiState.value.sourceLanguage,
+                                        speaker = speakerName,
+                                        targetLanguage = _uiState.value.selectedTargetLanguage
                                     )
                                 }
-                                _uiState.update { it.copy(currentOriginalText = "") }
+                                _uiState.update { it.copy(currentOriginalText = "", error = null) }
                             }
                             is LiveSpeechProvider.SpeechResult.Partial -> {
                                 consecutiveErrors = 0
                                 _uiState.update { it.copy(currentOriginalText = result.text) }
                             }
                             is LiveSpeechProvider.SpeechResult.Error -> {
+                                Log.d(TAG, "Speech recognition event: ${result.message} (transient=${result.isTransient})")
+                                consecutiveErrors++
                                 if (!result.isTransient) {
-                                    Log.e(TAG, "Fatal speech recognition error: ${result.message}")
                                     _uiState.update { it.copy(error = result.message) }
-                                    return@collect
-                                } else {
-                                    consecutiveErrors++
                                 }
                             }
                         }
@@ -212,14 +235,13 @@ class LiveTranslationViewModel(
                     consecutiveErrors++
                 }
 
-                // Stop loop if a non-transient error occurred
-                if (_uiState.value.error != null) {
-                    break
-                }
-
-                // Debounce between speech sessions, backing off if consecutive errors occur
-                if (_uiState.value.subtitlesEnabled && isActive) {
-                    val backoff = if (consecutiveErrors > 3) 2000L else 400L
+                // Debounce between speech sessions, backing off smoothly if consecutive errors occur
+                if (_uiState.value.subtitlesEnabled && isActive && !isAudioMuted) {
+                    val backoff = when {
+                        consecutiveErrors > 5 -> 2500L
+                        consecutiveErrors > 2 -> 1000L
+                        else -> 350L
+                    }
                     delay(backoff)
                 }
             }
@@ -242,9 +264,9 @@ class LiveTranslationViewModel(
 
 data class LiveTranslationUiState(
     val subtitlesEnabled: Boolean = false,
-    val audioTranslationEnabled: Boolean = false,
+    val audioTranslationEnabled: Boolean = true,
     val sourceLanguage: String = "en-US",
-    val selectedTargetLanguage: String = "hi",
+    val selectedTargetLanguage: String = "mr",
     val currentOriginalText: String = "",
     val error: String? = null
 ) {

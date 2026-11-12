@@ -48,8 +48,14 @@ class RealLiveTranslationRepository(
         webSocketManager.sendLanguagePreference(meetingId, targetLanguage)
     }
 
-    override suspend fun sendLiveSpeech(meetingId: Long, text: String, sourceLanguage: String) {
-        webSocketManager.sendTranslationRequest(meetingId, text, sourceLanguage)
+    override suspend fun sendLiveSpeech(
+        meetingId: Long,
+        text: String,
+        sourceLanguage: String,
+        speaker: String?,
+        targetLanguage: String?
+    ) {
+        webSocketManager.sendTranslationRequest(meetingId, text, sourceLanguage, targetLanguage, speaker)
     }
 
     override fun subscribeToSubtitles(meetingId: Long, targetLanguage: String) {

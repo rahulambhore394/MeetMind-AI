@@ -50,53 +50,67 @@ class RealRecordingManager(
             durationMs = 0L
         )
 
-        try {
-            val file = File(context.cacheDir, "recording_${meetingId}_${System.currentTimeMillis()}.mp4")
-            
-            val metrics = context.resources.displayMetrics
-            var width = metrics.widthPixels
-            var height = metrics.heightPixels
-            if (width % 2 != 0) width -= 1
-            if (height % 2 != 0) height -= 1
-            val density = metrics.densityDpi
-
-            mediaRecorder = createMediaRecorder(file, width, height)
-
-            // Android Q+ requires the MediaProjection foreground service to be running BEFORE creating virtual display
-            RecordingService.startService(context, isAudioOnly = false)
-
-            mediaProjection = projectionManager.getMediaProjection(-1, projectionData)
-            mediaProjection?.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    Log.d(TAG, "MediaProjection stopped by system")
-                    stopRecording()
+        scope.launch {
+            try {
+                val file = File(context.cacheDir, "recording_${meetingId}_${System.currentTimeMillis()}.mp4")
+                
+                val metrics = context.resources.displayMetrics
+                val rawW = metrics.widthPixels
+                val rawH = metrics.heightPixels
+                val targetLongDim = 1280
+                val isPortrait = rawH >= rawW
+                val scale = if (isPortrait) {
+                    minOf(1.0f, targetLongDim.toFloat() / rawH)
+                } else {
+                    minOf(1.0f, targetLongDim.toFloat() / rawW)
                 }
-            }, null)
+                var width = ((rawW * scale).toInt() / 16) * 16
+                var height = ((rawH * scale).toInt() / 16) * 16
+                if (width <= 0) width = 720
+                if (height <= 0) height = 1280
+                val density = metrics.densityDpi
 
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
-                "MeetingRecording",
-                width, height, density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                mediaRecorder?.surface,
-                null, null
-            )
+                // Android Q+ requires the MediaProjection foreground service to be running BEFORE creating virtual display
+                RecordingService.startService(context, isAudioOnly = false)
+                delay(350)
 
-            mediaRecorder?.start()
-            
-            val now = System.currentTimeMillis()
-            _state.update { it.copy(
-                status = RecordingStatus.RECORDING,
-                localUri = file.absolutePath,
-                startTime = now,
-                durationMs = 0L
-            ) }
-            
-            startTimer(now)
-            
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start screen recording", e)
-            _state.update { it.copy(status = RecordingStatus.FAILED, error = e.message) }
-            cleanup()
+                mediaRecorder = createMediaRecorder(file, width, height)
+
+                mediaProjection = projectionManager.getMediaProjection(android.app.Activity.RESULT_OK, projectionData)
+                mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        Log.d(TAG, "MediaProjection stopped by system")
+                        stopRecording()
+                    }
+                }, null)
+
+                virtualDisplay = mediaProjection?.createVirtualDisplay(
+                    "MeetingRecording",
+                    width, height, density,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    mediaRecorder?.surface,
+                    null, null
+                )
+
+                mediaRecorder?.start()
+                
+                val now = System.currentTimeMillis()
+                _state.update { it.copy(
+                    status = RecordingStatus.RECORDING,
+                    localUri = file.absolutePath,
+                    startTime = now,
+                    durationMs = 0L
+                ) }
+                
+                startTimer(now)
+                Log.d(TAG, "Screen & video recording successfully started: ${file.absolutePath} ($width x $height)")
+                
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start screen recording", e)
+                RecordingService.stopService(context)
+                _state.update { it.copy(status = RecordingStatus.FAILED, error = e.message) }
+                cleanup()
+            }
         }
     }
 
@@ -158,24 +172,72 @@ class RealRecordingManager(
     }
 
     private fun createMediaRecorder(file: File, width: Int, height: Int): MediaRecorder {
-        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(context)
-        } else {
-            MediaRecorder()
+        // Attempt 1: Screen Video (SURFACE) + Audio (MIC)
+        try {
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setVideoSize(width, height)
+            recorder.setVideoFrameRate(30)
+            recorder.setVideoEncodingBitRate(3 * 1024 * 1024)
+            recorder.setAudioEncodingBitRate(128000)
+            recorder.setAudioSamplingRate(44100)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            return recorder
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio+Video MediaRecorder MIC prepare failed: ${e.message}, trying DEFAULT audio source...", e)
         }
 
-        recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-        recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-        recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        recorder.setVideoSize(width, height)
-        recorder.setVideoFrameRate(30)
-        recorder.setVideoEncodingBitRate(3 * 1024 * 1024)
-        recorder.setOutputFile(file.absolutePath)
-        recorder.prepare()
-        
-        return recorder
+        // Attempt 2: Screen Video (SURFACE) + Audio (DEFAULT)
+        try {
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+
+            recorder.setAudioSource(MediaRecorder.AudioSource.DEFAULT)
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setVideoSize(width, height)
+            recorder.setVideoFrameRate(30)
+            recorder.setVideoEncodingBitRate(3 * 1024 * 1024)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            return recorder
+        } catch (e: Exception) {
+            Log.w(TAG, "DEFAULT audio source prepare failed: ${e.message}, falling back to Video-only surface...", e)
+        }
+
+        // Attempt 3: Video-only Screen Recording surface (ensures video is NEVER lost even if mic has exclusive lock)
+        val videoOnlyRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        videoOnlyRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+        videoOnlyRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        videoOnlyRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+        videoOnlyRecorder.setVideoSize(width, height)
+        videoOnlyRecorder.setVideoFrameRate(30)
+        videoOnlyRecorder.setVideoEncodingBitRate(3 * 1024 * 1024)
+        videoOnlyRecorder.setOutputFile(file.absolutePath)
+        videoOnlyRecorder.prepare()
+        return videoOnlyRecorder
     }
 
     override fun stopRecording() {

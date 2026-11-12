@@ -69,6 +69,15 @@ fun AiRepDashboardScreen(
                 }
             }
         },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { onConfigureRep(0L) },
+                containerColor = NeonCyan,
+                contentColor = Color.Black
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Configure AI Proxy")
+            }
+        },
         containerColor = BackgroundSurface
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -102,8 +111,10 @@ fun AiRepDashboardScreen(
                         item {
                             EmptyState(
                                 title = "No ${tabs[selectedTab].lowercase()} agents",
-                                description = "Enable your AI representative in meeting details to automate your attendance.",
-                                icon = Icons.Default.SmartToy
+                                description = "Enable your AI representative to automate your attendance or speak on your behalf.",
+                                icon = Icons.Default.SmartToy,
+                                actionText = "Configure AI Proxy",
+                                onAction = { onConfigureRep(0L) }
                             )
                         }
                     } else {
@@ -166,9 +177,15 @@ fun AiRepItemCard(
 }
 
 @Composable
-fun EmptyState(title: String, description: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+fun EmptyState(
+    title: String, 
+    description: String, 
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null
+) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 80.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 60.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Surface(
@@ -184,5 +201,15 @@ fun EmptyState(title: String, description: String, icon: androidx.compose.ui.gra
         Text(title, style = Typography.titleLarge, color = TextPrimary)
         Spacer(Modifier.height(8.dp))
         Text(description, style = Typography.bodyMedium, color = TextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        
+        if (actionText != null && onAction != null) {
+            Spacer(Modifier.height(20.dp))
+            MeetMindButton(
+                text = actionText,
+                onClick = onAction,
+                isAiAction = true,
+                modifier = Modifier.widthIn(min = 180.dp)
+            )
+        }
     }
 }

@@ -72,6 +72,8 @@ import com.developer_rahul.meetmind_ai.feature.transcript.presentation.Transcrip
 import com.developer_rahul.meetmind_ai.feature.transcript.domain.model.TranscriptSegment
 import android.content.Intent
 import com.developer_rahul.meetmind_ai.feature.ai.presentation.MeetingIntelligenceViewModel
+import com.developer_rahul.meetmind_ai.feature.ai.presentation.MeetingIntelligenceUiState
+import com.developer_rahul.meetmind_ai.feature.ai.presentation.AssistantMessage
 import com.developer_rahul.meetmind_ai.feature.chat.presentation.ChatBubble
 import com.developer_rahul.meetmind_ai.feature.chat.presentation.ChatViewModel
 import com.developer_rahul.meetmind_ai.core.media.recording.RecordingService
@@ -238,6 +240,7 @@ fun LiveMeetingScreen(
     var showParticipantsSheet by remember { mutableStateOf(false) }
     var showHostControlsSheet by remember { mutableStateOf(false) }
     var showMuteAllConfirmDialog by remember { mutableStateOf(false) }
+    var showAiProxySheet by remember { mutableStateOf(false) }
     var participantToRemove by remember { mutableStateOf<Participant?>(null) }
     var isSoloInviteDismissed by remember { mutableStateOf(false) }
     var pinnedId by remember { mutableStateOf<String?>(null) }
@@ -432,6 +435,7 @@ fun LiveMeetingScreen(
 
     if (showLeaveDialog) {
         val numericMeetingId = meetingId.toLongOrNull() ?: effectiveMeeting?.id ?: effectiveMeetingId.takeIf { it > 0L }
+        val resolvedLeaveId = (numericMeetingId ?: effectiveMeeting?.id)?.toString() ?: effectiveMeetingIdString
 
         if (isHost) {
             HostLeaveOrEndDialog(
@@ -442,7 +446,7 @@ fun LiveMeetingScreen(
                         meetingViewModel.leaveMeeting(numericMeetingId)
                     }
                     callViewModel.leaveMeeting()
-                    onLeaveMeeting(effectiveMeetingIdString, formattedDuration)
+                    onLeaveMeeting(resolvedLeaveId, formattedDuration)
                 },
                 onEndForEveryone = {
                     showLeaveDialog = false
@@ -450,7 +454,7 @@ fun LiveMeetingScreen(
                         meetingViewModel.endMeeting(numericMeetingId)
                     }
                     callViewModel.leaveMeeting()
-                    onLeaveMeeting(effectiveMeetingIdString, formattedDuration)
+                    onLeaveMeeting(resolvedLeaveId, formattedDuration)
                 }
             )
         } else {
@@ -462,7 +466,7 @@ fun LiveMeetingScreen(
                         meetingViewModel.leaveMeeting(numericMeetingId)
                     }
                     callViewModel.leaveMeeting()
-                    onLeaveMeeting(effectiveMeetingIdString, formattedDuration)
+                    onLeaveMeeting(resolvedLeaveId, formattedDuration)
                 }
             )
         }
@@ -585,6 +589,29 @@ fun LiveMeetingScreen(
                 onToggleParticipants = {
                     showMoreSheet = false
                     showParticipantsSheet = true
+                },
+                onToggleAiProxy = {
+                    showMoreSheet = false
+                    showAiProxySheet = true
+                }
+            )
+        }
+    }
+
+    if (showAiProxySheet) {
+        val currentMeetId = meetingId.ifBlank { meeting?.id?.toString() ?: "" }
+        ModalBottomSheet(
+            onDismissRequest = { showAiProxySheet = false },
+            containerColor = BackgroundSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = TextDisabled) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            com.developer_rahul.meetmind_ai.feature.representative.presentation.AiRepConfigScreen(
+                meetingId = currentMeetId,
+                onBack = { showAiProxySheet = false },
+                onSuccess = { 
+                    showAiProxySheet = false
+                    Toast.makeText(context, "AI Proxy enabled for this meeting!", Toast.LENGTH_SHORT).show()
                 }
             )
         }
@@ -604,7 +631,10 @@ fun LiveMeetingScreen(
                 sourceLanguage = translationState.sourceLanguage,
                 onSourceLanguageSelect = { translationViewModel.setSourceLanguage(it) },
                 selectedLanguage = translationState.selectedTargetLanguage,
-                onTargetLanguageSelect = { translationViewModel.setTargetLanguage(it) }
+                onTargetLanguageSelect = { 
+                    translationViewModel.setTargetLanguage(it)
+                    translationViewModel.toggleAudioTranslation(true)
+                }
             )
         }
     }
@@ -1713,7 +1743,8 @@ fun MoreControlsContent(
     onViewTranscript: () -> Unit,
     onAiInsights: () -> Unit,
     onToggleChat: () -> Unit = {},
-    onToggleParticipants: () -> Unit = {}
+    onToggleParticipants: () -> Unit = {},
+    onToggleAiProxy: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -1785,6 +1816,12 @@ fun MoreControlsContent(
             title = "Meeting Intelligence (Live AI Copilot)",
             color = ElectricIndigo,
             onClick = onAiInsights
+        )
+        ControlItem(
+            icon = Icons.Default.SmartToy,
+            title = "AI Representative / Proxy",
+            color = NeonCyan,
+            onClick = onToggleAiProxy
         )
         ControlItem(
             icon = Icons.Default.Translate,
@@ -3363,13 +3400,13 @@ fun InMeetingIntelligenceSheetContent(
     onFullScreen: () -> Unit,
     viewModel: MeetingIntelligenceViewModel = viewModel(
         key = "InMeetingIntelligence_$meetingId",
-        factory = provideMeetingIntelligenceViewModelFactory(meetingId.toLongOrNull() ?: -1L)
+        factory = provideMeetingIntelligenceViewModelFactory(meetingId)
     )
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val summary = uiState.summary
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("Summary", "Tasks", "Decisions", "Topics")
+    val tabs = listOf("Summary", "Tasks", "Decisions", "Topics", "Copilot")
 
     Column(
         modifier = Modifier
@@ -3419,7 +3456,7 @@ fun InMeetingIntelligenceSheetContent(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = { viewModel.loadIntelligence() },
+                    onClick = { viewModel.generateIntelligence() },
                     modifier = Modifier
                         .size(36.dp)
                         .background(Color.White.copy(alpha = 0.08f), CircleShape)
@@ -3451,10 +3488,11 @@ fun InMeetingIntelligenceSheetContent(
         Spacer(Modifier.height(16.dp))
 
         // Tab Row
-        TabRow(
+        ScrollableTabRow(
             selectedTabIndex = selectedTab,
             containerColor = Color.Transparent,
             contentColor = ElectricIndigo,
+            edgePadding = 0.dp,
             divider = { HorizontalDivider(color = Color.White.copy(alpha = 0.08f)) }
         ) {
             tabs.forEachIndexed { index, title ->
@@ -3475,7 +3513,11 @@ fun InMeetingIntelligenceSheetContent(
 
         Spacer(Modifier.height(16.dp))
 
-        if (uiState.isLoading) {
+        if (selectedTab == 4) {
+            Box(modifier = Modifier.weight(1f)) {
+                InMeetingCopilotTab(uiState = uiState, onAsk = { viewModel.askAssistant(it) })
+            }
+        } else if (uiState.isLoading) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3521,7 +3563,7 @@ fun InMeetingIntelligenceSheetContent(
                     )
                     Spacer(Modifier.height(16.dp))
                     Button(
-                        onClick = { viewModel.loadIntelligence() },
+                        onClick = { viewModel.generateIntelligence() },
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -3546,7 +3588,7 @@ fun InMeetingIntelligenceSheetContent(
             Spacer(Modifier.height(12.dp))
 
             Button(
-                onClick = { viewModel.loadIntelligence() },
+                onClick = { viewModel.generateIntelligence() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(46.dp),
@@ -3556,6 +3598,153 @@ fun InMeetingIntelligenceSheetContent(
                 Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Refresh AI Insights", style = Typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+fun InMeetingCopilotTab(
+    uiState: MeetingIntelligenceUiState,
+    onAsk: (String) -> Unit
+) {
+    var queryText by remember { mutableStateOf("") }
+    val quickQuestions = listOf(
+        "Summarize the discussion so far",
+        "What are the main action items?",
+        "What key decisions were reached?",
+        "Who is assigned to what tasks?"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 4.dp)
+    ) {
+        Text("Quick AI Prompts", style = Typography.labelSmall, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            quickQuestions.forEach { prompt ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ElectricIndigo.copy(alpha = 0.15f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.4f)),
+                    modifier = Modifier.clickable { onAsk(prompt) }
+                ) {
+                    Text(
+                        prompt,
+                        style = Typography.labelSmall,
+                        color = NeonCyan,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (uiState.assistantHistory.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.Psychology, null, tint = TextDisabled, modifier = Modifier.size(40.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Text("MeetMind AI Copilot", style = Typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Ask any question about current discussions, tasks, or speaker statements.",
+                                style = Typography.bodySmall,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 24.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(uiState.assistantHistory) { msg ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF161B22),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Person, null, tint = TextSecondary, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(msg.question, style = Typography.labelMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            if (msg.isLoading) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(color = NeonCyan, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Copilot is thinking...", style = Typography.bodySmall, color = TextSecondary)
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Icon(Icons.Default.AutoAwesome, null, tint = NeonCyan, modifier = Modifier.size(14.dp).padding(top = 2.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(msg.answer, style = Typography.bodySmall, color = TextPrimary, lineHeight = 20.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = queryText,
+                onValueChange = { queryText = it },
+                placeholder = { Text("Ask Copilot anything...", style = Typography.bodySmall, color = TextDisabled) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = ElectricIndigo,
+                    unfocusedBorderColor = BorderColor,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                singleLine = true
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = {
+                    if (queryText.isNotBlank()) {
+                        onAsk(queryText)
+                        queryText = ""
+                    }
+                },
+                enabled = queryText.isNotBlank() && !uiState.isAskingAssistant,
+                modifier = Modifier
+                    .size(48.dp)
+                    .background(if (queryText.isNotBlank()) ElectricIndigo else Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+            ) {
+                Icon(Icons.Default.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
     }

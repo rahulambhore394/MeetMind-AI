@@ -84,13 +84,14 @@ class BaseViewModelFactory(
             modelClass.isAssignableFrom(MeetingIntelligenceViewModel::class.java) -> {
                 MeetingIntelligenceViewModel(
                     container.intelligenceRepository,
-                    meetingId ?: -1L
+                    (meetingId ?: -1L).toString()
                 ) as T
             }
             modelClass.isAssignableFrom(ConfigureAiRepViewModel::class.java) -> {
                 ConfigureAiRepViewModel(
                     container.meetingRepository,
-                    container.liveRepresentativeRepository
+                    container.liveRepresentativeRepository,
+                    meetingId
                 ) as T
             }
             modelClass.isAssignableFrom(AiRepStatusViewModel::class.java) -> {
@@ -162,17 +163,22 @@ fun provideLiveTranslationViewModelFactory(meetingId: Long) = object : ViewModel
     }
 }
 
-fun provideMeetingIntelligenceViewModelFactory(meetingId: Long) = object : ViewModelProvider.Factory {
+fun provideMeetingIntelligenceViewModelFactory(meetingId: String) = object : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
         val application = checkNotNull(extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as MeetMindApplication
-        return BaseViewModelFactory(application, meetingId).create(modelClass, extras)
+        return MeetingIntelligenceViewModel(
+            application.container.intelligenceRepository,
+            meetingId
+        ) as T
     }
 }
 
-fun provideConfigureAiRepViewModelFactory() = object : ViewModelProvider.Factory {
+fun provideMeetingIntelligenceViewModelFactory(meetingId: Long) = provideMeetingIntelligenceViewModelFactory(meetingId.toString())
+
+fun provideConfigureAiRepViewModelFactory(meetingId: Long? = null) = object : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
         val application = checkNotNull(extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as MeetMindApplication
-        return BaseViewModelFactory(application).create(modelClass, extras)
+        return BaseViewModelFactory(application, meetingId).create(modelClass, extras)
     }
 }
 

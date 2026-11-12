@@ -14,7 +14,7 @@ class RealIntelligenceRepository(
 
     override val intelligenceEvents: SharedFlow<Map<String, String>> = webSocketManager.intelligenceEvents
 
-    override suspend fun getSummary(meetingId: Long): NetworkResult<SummaryDetailResponseDto> {
+    override suspend fun getSummary(meetingId: String): NetworkResult<SummaryDetailResponseDto> {
         return try {
             val response = intelligenceApiService.getSummary(meetingId)
             NetworkResult.Success(response)
@@ -23,9 +23,10 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun triggerAnalysis(meetingId: Long, transcriptId: Long): NetworkResult<SummaryDetailResponseDto> {
+    override suspend fun triggerAnalysis(meetingId: String, transcriptId: Long): NetworkResult<SummaryDetailResponseDto> {
         return try {
-            val response = intelligenceApiService.triggerAnalysis(meetingId, mapOf("transcriptId" to transcriptId))
+            val body = if (transcriptId > 0) mapOf("transcriptId" to transcriptId) else emptyMap()
+            val response = intelligenceApiService.triggerAnalysis(meetingId, body)
             NetworkResult.Success(response)
         } catch (e: Exception) {
             NetworkResult.Error(ErrorMapper.mapToMeetMindError(e))
@@ -33,7 +34,7 @@ class RealIntelligenceRepository(
     }
 
     override suspend fun updateActionItemStatus(
-        meetingId: Long,
+        meetingId: String,
         actionItemId: Long,
         status: String
     ): NetworkResult<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ActionItemResponseDto> {
@@ -45,7 +46,7 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun getDecisions(meetingId: Long): NetworkResult<List<String>> {
+    override suspend fun getDecisions(meetingId: String): NetworkResult<List<String>> {
         return try {
             val response = intelligenceApiService.getDecisions(meetingId)
             NetworkResult.Success(response)
@@ -54,7 +55,7 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun addDecision(meetingId: Long, decision: String): NetworkResult<List<String>> {
+    override suspend fun addDecision(meetingId: String, decision: String): NetworkResult<List<String>> {
         return try {
             val response = intelligenceApiService.addDecision(meetingId, mapOf("decision" to decision))
             NetworkResult.Success(response)
@@ -63,7 +64,7 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun deleteDecision(meetingId: Long, index: Int): NetworkResult<List<String>> {
+    override suspend fun deleteDecision(meetingId: String, index: Int): NetworkResult<List<String>> {
         return try {
             val response = intelligenceApiService.deleteDecision(meetingId, index)
             NetworkResult.Success(response)
@@ -72,7 +73,7 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun getChapters(meetingId: Long): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.TopicChapterDto>> {
+    override suspend fun getChapters(meetingId: String): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.TopicChapterDto>> {
         return try {
             val response = intelligenceApiService.getChapters(meetingId)
             NetworkResult.Success(response)
@@ -81,7 +82,7 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun getParkingLot(meetingId: Long): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
+    override suspend fun getParkingLot(meetingId: String): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
         return try {
             val response = intelligenceApiService.getParkingLot(meetingId)
             NetworkResult.Success(response)
@@ -90,7 +91,7 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun addParkingQuestion(meetingId: Long, question: String, askedBy: String, status: String): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
+    override suspend fun addParkingQuestion(meetingId: String, question: String, askedBy: String, status: String): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
         return try {
             val body = mapOf("question" to question, "askedBy" to askedBy, "status" to status)
             val response = intelligenceApiService.addParkingQuestion(meetingId, body)
@@ -100,7 +101,7 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun updateParkingQuestionStatus(meetingId: Long, index: Int, status: String, notes: String?): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
+    override suspend fun updateParkingQuestionStatus(meetingId: String, index: Int, status: String, notes: String?): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
         return try {
             val body = mutableMapOf("status" to status)
             if (notes != null) body["notes"] = notes
@@ -111,10 +112,20 @@ class RealIntelligenceRepository(
         }
     }
 
-    override suspend fun deleteParkingQuestion(meetingId: Long, index: Int): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
+    override suspend fun deleteParkingQuestion(meetingId: String, index: Int): NetworkResult<List<com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.ParkingQuestionDto>> {
         return try {
             val response = intelligenceApiService.deleteParkingQuestion(meetingId, index)
             NetworkResult.Success(response)
+        } catch (e: Exception) {
+            NetworkResult.Error(ErrorMapper.mapToMeetMindError(e))
+        }
+    }
+
+    override suspend fun askAssistant(meetingId: String, question: String): NetworkResult<String> {
+        return try {
+            val response = intelligenceApiService.askAssistant(meetingId, mapOf("question" to question))
+            val answer = response["answer"] ?: response["content"] ?: "No answer received"
+            NetworkResult.Success(answer)
         } catch (e: Exception) {
             NetworkResult.Error(ErrorMapper.mapToMeetMindError(e))
         }

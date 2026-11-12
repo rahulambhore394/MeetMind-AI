@@ -39,9 +39,12 @@ import com.developer_rahul.meetmind_ai.feature.representative.domain.model.Prede
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiRepConfigScreen(
+    meetingId: String = "",
     onBack: () -> Unit,
     onSuccess: () -> Unit,
-    viewModel: ConfigureAiRepViewModel = viewModel(factory = provideConfigureAiRepViewModelFactory())
+    viewModel: ConfigureAiRepViewModel = viewModel(
+        factory = provideConfigureAiRepViewModelFactory(meetingId.toLongOrNull())
+    )
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var step by remember { mutableIntStateOf(1) }
@@ -95,7 +98,14 @@ fun AiRepConfigScreen(
                         MeetMindButton(
                             text = if (step == totalSteps) "Enable AI Proxy" else "Next Step",
                             onClick = { 
-                                if (step < totalSteps) {
+                                if (step == 1 && uiState.selectedMeeting == null) {
+                                    if (uiState.upcomingMeetings.isNotEmpty()) {
+                                        viewModel.selectMeeting(uiState.upcomingMeetings.first())
+                                        step++
+                                    } else {
+                                        viewModel.setError("Please create or select a meeting first to activate AI Proxy.")
+                                    }
+                                } else if (step < totalSteps) {
                                     step++
                                 } else {
                                     viewModel.saveConfiguration()

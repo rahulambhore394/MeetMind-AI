@@ -23,6 +23,7 @@ interface MeetingRepository {
 
     suspend fun getAllMeetingReports(): NetworkResult<List<MeetingReportSummaryDto>>
     suspend fun getComprehensiveReport(meetingId: Long): NetworkResult<ComprehensiveReportDto>
+    suspend fun getComprehensiveReport(meetingId: String): NetworkResult<ComprehensiveReportDto>
     suspend fun getMediaToken(meetingId: Long): NetworkResult<com.developer_rahul.meetmind_ai.feature.meetings.data.remote.dto.MediaTokenResponseDto>
 
     suspend fun lockMeeting(meetingId: Long, locked: Boolean): NetworkResult<Meeting>
