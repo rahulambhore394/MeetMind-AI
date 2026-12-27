@@ -88,14 +88,32 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             }
 
             if (destination != null) {
-                // If destination targets meeting chat, ensure caller is a participant or host
-                if (destination.startsWith("/topic/meetings/") && destination.endsWith("/chat")) {
+                User user = extractUser(principal);
+
+                // Private per-user notification feed: a user may only subscribe to their own.
+                if (destination.startsWith("/topic/users/")) {
+                    String subPath = destination.substring("/topic/users/".length());
+                    int slashIdx = subPath.indexOf('/');
+                    String userIdStr = slashIdx == -1 ? subPath : subPath.substring(0, slashIdx);
+                    try {
+                        Long targetUserId = Long.parseLong(userIdStr);
+                        if (user == null || !targetUserId.equals(user.getId())) {
+                            log.warn("Dropping unauthorized SUBSCRIBE to {} for user {}", destination,
+                                    user != null ? user.getId() : null);
+                            return null;
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                // Any meeting-scoped topic (chat, signaling, translations, transcript,
+                // intelligence, recordings, ai-proxy, general events): the caller must be
+                // the host or a participant of that meeting.
+                else if (destination.startsWith("/topic/meetings/")) {
                     String subPath = destination.substring("/topic/meetings/".length());
                     int slashIdx = subPath.indexOf('/');
                     String meetingIdStr = slashIdx == -1 ? subPath : subPath.substring(0, slashIdx);
                     try {
                         Long meetingId = Long.parseLong(meetingIdStr);
-                        User user = extractUser(principal);
                         if (user != null) {
                             boolean isAuthorized = meetingRepository.findById(meetingId)
                                     .map(m -> (m.getHost() != null && m.getHost().getId().equals(user.getId()))
@@ -106,7 +124,8 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
                                 return null;
                             }
                         }
-                    } catch (NumberFormatException ignored) {}
+                    } catch (NumberFormatException ignored) {
+                    }
                 }
             }
         }

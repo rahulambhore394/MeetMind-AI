@@ -1,3 +1,4 @@
+@file:OptIn(io.livekit.android.annotations.Beta::class)
 package com.developer_rahul.meetmind_ai.feature.meetings.presentation
 
 import androidx.compose.foundation.background
@@ -23,6 +24,10 @@ import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.components.StatusChip
 import com.developer_rahul.meetmind_ai.feature.meetings.data.remote.dto.MeetingReportSummaryDto
 import com.developer_rahul.meetmind_ai.feature.meetings.data.repository.RealMeetingRepository
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.BarVisualizer
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 import kotlinx.coroutines.launch
 
 @Composable
@@ -308,6 +313,32 @@ fun MeetingSummaryCard(
                 color = TextSecondary,
                 maxLines = 2
             )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Pre-built SDK audio frequency visualizer wave for recorded dialogue
+            if (report.hasAiRepresentative) {
+                VoiceAssistantBarVisualizer(
+                    agentState = AgentState.LISTENING,
+                    audioTrackRef = null,
+                    modifier = Modifier
+                        .fillMaxWidth(0.5f)
+                        .height(20.dp),
+                    barCount = 7,
+                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(PurpleViolet, NeonCyan)
+                    )
+                )
+            } else {
+                BarVisualizer(
+                    amplitudes = floatArrayOf(0.2f, 0.6f, 0.9f, 0.5f, 0.8f, 0.4f, 0.7f),
+                    modifier = Modifier.width(60.dp).height(14.dp),
+                    barWidth = 3.dp,
+                    minHeight = 3f,
+                    maxHeight = 14f,
+                    brush = androidx.compose.ui.graphics.SolidColor(ElectricIndigo)
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 

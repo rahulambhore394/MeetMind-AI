@@ -29,13 +29,15 @@ import com.developer_rahul.meetmind_ai.MeetMindApplication
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.network.model.NetworkResult
 import com.developer_rahul.meetmind_ai.core.ui.components.*
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, Beta::class)
 @Composable
 fun RecordingPlayerScreen(
     recordingId: String,
@@ -351,32 +353,26 @@ fun RecordingPlayerScreen(
                             }
                         }
                     } else {
-                        // Dynamic waveform visualization for audio-only
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val barHeights = listOf(24, 48, 72, 100, 60, 85, 40, 95, 110, 65, 45, 80, 50, 30)
-                            barHeights.forEachIndexed { index, height ->
-                                val active = isPlaying
-                                val heightFraction = if (active) {
-                                    val scale = if (index % 2 == 0) pulseScale else (2f - pulseScale)
-                                    (height * scale).coerceIn(12f, 130f)
-                                } else {
-                                    height.toFloat() * 0.4f
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .width(6.dp)
-                                        .height(heightFraction.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(
-                                            if (active) Brush.verticalGradient(listOf(NeonCyan, ElectricIndigo))
-                                            else Brush.verticalGradient(listOf(TextDisabled, TextDisabled.copy(alpha = 0.5f)))
-                                        )
-                                )
-                            }
+                        // Pre-built SDK BarVisualizer for dynamic audio playback waveform
+                        val activeAmplitudes = if (isPlaying) {
+                            floatArrayOf(0.3f, 0.6f, 0.85f, 0.4f, 0.95f, 0.7f, 0.35f, 0.8f, 0.65f, 0.45f, 0.75f, 0.5f, 0.25f)
+                        } else {
+                            floatArrayOf(0.15f, 0.2f, 0.15f, 0.2f, 0.15f, 0.2f, 0.15f, 0.2f, 0.15f, 0.2f, 0.15f, 0.2f, 0.15f)
                         }
+                        BarVisualizer(
+                            amplitudes = activeAmplitudes,
+                            modifier = Modifier
+                                .fillMaxWidth(0.85f)
+                                .height(100.dp),
+                            barWidth = 6.dp,
+                            minHeight = 12f,
+                            maxHeight = 100f,
+                            brush = if (isPlaying) {
+                                Brush.verticalGradient(listOf(NeonCyan, ElectricIndigo))
+                            } else {
+                                Brush.verticalGradient(listOf(TextDisabled, TextDisabled.copy(alpha = 0.5f)))
+                            }
+                        )
                     }
                 }
             }

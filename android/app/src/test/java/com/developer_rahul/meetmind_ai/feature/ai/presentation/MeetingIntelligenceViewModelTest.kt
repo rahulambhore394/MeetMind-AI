@@ -28,7 +28,7 @@ class MeetingIntelligenceViewModelTest {
         val eventFlow = MutableSharedFlow<Map<String, String>>()
         coEvery { repository.intelligenceEvents } returns eventFlow
         
-        viewModel = MeetingIntelligenceViewModel(repository, 1L)
+        viewModel = MeetingIntelligenceViewModel(repository, "1")
     }
 
     @After
@@ -50,7 +50,7 @@ class MeetingIntelligenceViewModelTest {
             createdAt = ""
         )
         
-        coEvery { repository.getSummary(1L) } returns NetworkResult.Success(summary)
+        coEvery { repository.getSummary("1") } returns NetworkResult.Success(summary)
         
         viewModel.loadIntelligence()
         advanceUntilIdle()

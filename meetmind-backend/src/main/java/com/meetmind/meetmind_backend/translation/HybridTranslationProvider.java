@@ -21,9 +21,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * High-performance, hybrid real-time translation provider.
  * 1. Checks in-memory fast phrase cache for zero-latency instant response.
- * 2. Uses Google Gemini API when available for contextual, idiom-aware translation.
- * 3. Queries dynamic multi-language translation engine for high-accuracy live speech.
- * 4. Gracefully falls back to LocalTranslationProvider if offline or network unavailable.
+ * 2. Uses Google Gemini API when available for contextual, idiom-aware
+ * translation.
+ * 3. Queries dynamic multi-language translation engine for high-accuracy live
+ * speech.
+ * 4. Gracefully falls back to LocalTranslationProvider if offline or network
+ * unavailable.
  */
 @Component
 @Primary
@@ -42,8 +45,7 @@ public class HybridTranslationProvider implements TranslationProvider {
     public HybridTranslationProvider(
             LocalTranslationProvider localProvider,
             GeminiService geminiService,
-            ObjectMapper objectMapper
-    ) {
+            ObjectMapper objectMapper) {
         this.localProvider = localProvider;
         this.geminiService = geminiService;
         this.objectMapper = objectMapper;
@@ -60,7 +62,8 @@ public class HybridTranslationProvider implements TranslationProvider {
 
     @Override
     public boolean supportsLanguagePair(String sourceLanguage, String targetLanguage) {
-        if (sourceLanguage == null || targetLanguage == null) return false;
+        if (sourceLanguage == null || targetLanguage == null)
+            return false;
         String s = normalize(sourceLanguage);
         String t = normalize(targetLanguage);
         return !s.isEmpty() && !t.isEmpty();
@@ -81,8 +84,10 @@ public class HybridTranslationProvider implements TranslationProvider {
 
         String s = normalize(sourceLanguage);
         String t = normalize(targetLanguage);
-        if (s.isEmpty()) s = "en";
-        if (t.isEmpty()) t = "en";
+        if (s.isEmpty())
+            s = "en";
+        if (t.isEmpty())
+            t = "en";
 
         // Identity translation
         if (s.equalsIgnoreCase(t)) {
@@ -107,7 +112,8 @@ public class HybridTranslationProvider implements TranslationProvider {
                     return new TranslationResult(text, translated, s, t, "gemini-live-translation");
                 }
             } catch (Exception e) {
-                log.debug("HybridTranslationProvider: Gemini translation unavailable ({}), trying online fallback...", e.getMessage());
+                log.warn("HybridTranslationProvider: Gemini translation unavailable ({}): {}", e.getMessage(),
+                        e.toString());
             }
         }
 
@@ -121,7 +127,8 @@ public class HybridTranslationProvider implements TranslationProvider {
                 return new TranslationResult(text, translated, s, t, "cloud-gtx");
             }
         } catch (Exception e) {
-            log.debug("HybridTranslationProvider: Online translation unavailable ({}), falling back to local provider: {}",
+            log.debug(
+                    "HybridTranslationProvider: Online translation unavailable ({}), falling back to local provider: {}",
                     e.getMessage(), trimmed);
         }
 
@@ -132,8 +139,7 @@ public class HybridTranslationProvider implements TranslationProvider {
                 fallback.getTranslatedText(),
                 s,
                 t,
-                fallback.getProvider()
-        );
+                fallback.getProvider());
     }
 
     private String callOnlineApi(String text, String sourceLang, String targetLang) throws Exception {
@@ -141,18 +147,19 @@ public class HybridTranslationProvider implements TranslationProvider {
                 "https://translate.googleapis.com/translate_a/single?client=gtx&sl=%s&tl=%s&dt=t&q=%s",
                 URLEncoder.encode(sourceLang, StandardCharsets.UTF_8),
                 URLEncoder.encode(targetLang, StandardCharsets.UTF_8),
-                URLEncoder.encode(text, StandardCharsets.UTF_8)
-        );
+                URLEncoder.encode(text, StandardCharsets.UTF_8));
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                .header("User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
                 .header("Accept", "*/*")
                 .timeout(Duration.ofSeconds(4))
                 .GET()
                 .build();
 
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpResponse<String> response = httpClient.send(request,
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (response.statusCode() == 200) {
             String body = response.body();
             JsonNode root = objectMapper.readTree(body);

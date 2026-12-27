@@ -1,0 +1,11 @@
+# Automatic HTTPS reverse proxy for MeetMind AI production deployment.
+# Set MEETMIND_PUBLIC_HOST (API domain) and LIVEKIT_PUBLIC_HOST (LiveKit WSS domain) in your env.
+
+{$MEETMIND_PUBLIC_HOST} {
+    encode gzip zstd
+    reverse_proxy backend:8080
+}
+
+{$LIVEKIT_PUBLIC_HOST} {
+    reverse_proxy livekit:7880
+}

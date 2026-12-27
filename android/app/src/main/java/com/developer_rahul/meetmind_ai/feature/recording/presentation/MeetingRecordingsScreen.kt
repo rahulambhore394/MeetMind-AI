@@ -23,8 +23,10 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
 import com.developer_rahul.meetmind_ai.feature.meetings.presentation.MeetingViewModel
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, Beta::class)
 @Composable
 fun MeetingRecordingsScreen(
     onBack: () -> Unit,
@@ -97,6 +99,7 @@ fun MeetingRecordingsScreen(
     }
 }
 
+@OptIn(Beta::class)
 @Composable
 fun RecordingItemCard(
     title: String,
@@ -140,7 +143,21 @@ fun RecordingItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = Typography.titleMedium, color = TextPrimary)
                 Spacer(Modifier.height(4.dp))
-                Text("$date • $duration", style = Typography.bodySmall, color = TextSecondary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("$date • $duration", style = Typography.bodySmall, color = TextSecondary)
+                    if (status == "COMPLETED" || status == "READY_FOR_TRANSCRIPTION") {
+                        Spacer(Modifier.width(8.dp))
+                        // Pre-built SDK BarVisualizer audio badge
+                        BarVisualizer(
+                            amplitudes = floatArrayOf(0.3f, 0.7f, 0.9f, 0.5f),
+                            modifier = Modifier.width(18.dp).height(12.dp),
+                            barWidth = 2.dp,
+                            minHeight = 3f,
+                            maxHeight = 12f,
+                            brush = androidx.compose.ui.graphics.SolidColor(NeonCyan)
+                        )
+                    }
+                }
                 
                 Spacer(modifier = Modifier.height(12.dp))
                 

@@ -20,10 +20,13 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import com.meetmind.meetmind_backend.event.SpringMeetingStartedEvent;
 import com.meetmind.meetmind_backend.event.SpringParticipantJoinedEvent;
 import com.meetmind.meetmind_backend.event.SpringParticipantLeftEvent;
 import com.meetmind.meetmind_backend.event.SpringMeetingInvitationEvent;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -35,6 +38,10 @@ public class ParticipantService {
     private final UserRepository userRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final com.meetmind.meetmind_backend.notification.EmailService emailService;
+
+    @Autowired(required = false)
+    @Lazy
+    private com.meetmind.meetmind_backend.representative.AiRepresentativeService aiRepresentativeService;
 
 
     public ParticipantService(
@@ -405,19 +412,38 @@ public class ParticipantService {
                 getMeeting(meetingId);
 
 
-        if (
-                meeting.getStatus()
-                        != MeetingStatus.LIVE
-        ) {
+        boolean isHost = meeting.getHost().getId().equals(currentUserId);
 
+        if (meeting.getStatus() == MeetingStatus.SCHEDULED && isHost) {
+            meeting.setStatus(MeetingStatus.LIVE);
+            if (meeting.getStartedAt() == null) {
+                meeting.setStartedAt(LocalDateTime.now());
+            }
+            meeting.setEmptySince(LocalDateTime.now());
+            meeting = meetingRepository.save(meeting);
+            applicationEventPublisher.publishEvent(
+                    new SpringMeetingStartedEvent(
+                            this,
+                            meetingId,
+                            currentUserId,
+                            meeting.getHost().getName(),
+                            meeting.getTitle()
+                    )
+            );
+        }
+
+        if (meeting.getStatus() != MeetingStatus.LIVE) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Meeting is not live"
             );
         }
 
-
-        boolean isHost = meeting.getHost().getId().equals(currentUserId);
+        if (aiRepresentativeService != null) {
+            try {
+                aiRepresentativeService.activateForMeeting(meetingId);
+            } catch (Exception ignored) {}
+        }
         MeetingParticipant participant = participantRepository
                 .findByMeetingIdAndUserId(meetingId, currentUserId)
                 .orElse(null);

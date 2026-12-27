@@ -35,12 +35,7 @@ public class NotificationService {
 
     @Transactional
     public Notification createNotification(Long userId, String type, String title, String body, Long meetingId, Long representativeId) {
-        NotificationPreference prefs = preferenceRepository.findByUserId(userId)
-                .orElseGet(() -> {
-                    NotificationPreference p = new NotificationPreference();
-                    p.setUserId(userId);
-                    return preferenceRepository.save(p);
-                });
+        NotificationPreference prefs = getOrCreatePreferences(userId);
 
         if (!shouldSend(type, prefs)) {
             log.info("Notification of type {} disabled for user {}, skipping", type, userId);
@@ -190,11 +185,20 @@ public class NotificationService {
     }
 
     public NotificationPreference getPreferences(Long userId) {
+        return getOrCreatePreferences(userId);
+    }
+
+    private NotificationPreference getOrCreatePreferences(Long userId) {
         return preferenceRepository.findByUserId(userId)
                 .orElseGet(() -> {
-                    NotificationPreference p = new NotificationPreference();
-                    p.setUserId(userId);
-                    return preferenceRepository.save(p);
+                    try {
+                        NotificationPreference p = new NotificationPreference();
+                        p.setUserId(userId);
+                        return preferenceRepository.saveAndFlush(p);
+                    } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                        return preferenceRepository.findByUserId(userId)
+                                .orElseThrow(() -> e);
+                    }
                 });
     }
 

@@ -12,7 +12,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -27,6 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -70,7 +74,17 @@ public class MeetingControllerIntegrationTest {
         when(userRepository.findByEmail("host@meetmind.com")).thenReturn(Optional.of(testUser));
     }
 
-    private Meeting createMeetingEntity(Long id, String title, String code) {
+    /**
+         * The application authenticates with the {@link User} entity as the principal (see
+         * SecurityUtils), so a plain UserDetails from @WithMockUser cannot identify an account and is
+         * rejected with 401. Tests therefore install a principal that maps to a real user.
+         */
+        private Authentication asHost() {
+            return new UsernamePasswordAuthenticationToken(
+                    testUser, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+        }
+    
+        private Meeting createMeetingEntity(Long id, String title, String code) {
         Meeting meeting = new Meeting();
         meeting.setId(id);
         meeting.setTitle(title);
@@ -82,7 +96,7 @@ public class MeetingControllerIntegrationTest {
     }
 
     @Test
-    void createMeeting_Unauthenticated_Returns403() throws Exception {
+    void createMeeting_Unauthenticated_Returns401() throws Exception {
         CreateMeetingRequest request = new CreateMeetingRequest();
         request.setTitle("Engineering Sync");
         request.setScheduledAt(LocalDateTime.now().plusHours(1));
@@ -90,11 +104,10 @@ public class MeetingControllerIntegrationTest {
         mockMvc.perform(post("/api/meetings")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @WithMockUser(username = "host@meetmind.com", roles = "USER")
     void createMeeting_ValidPayload_ReturnsCreated() throws Exception {
         CreateMeetingRequest request = new CreateMeetingRequest();
         request.setTitle("Engineering Sync");
@@ -108,6 +121,7 @@ public class MeetingControllerIntegrationTest {
                 .thenReturn(response);
 
         mockMvc.perform(post("/api/meetings")
+                        .with(authentication(asHost()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -117,52 +131,52 @@ public class MeetingControllerIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "host@meetmind.com", roles = "USER")
     void createMeeting_BlankTitle_ReturnsBadRequest() throws Exception {
         CreateMeetingRequest request = new CreateMeetingRequest();
         request.setTitle(""); // Blank title violates validation
         request.setScheduledAt(LocalDateTime.now().plusHours(1));
 
         mockMvc.perform(post("/api/meetings")
+                        .with(authentication(asHost()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
-    @WithMockUser(username = "host@meetmind.com", roles = "USER")
     void getAllMeetings_ReturnsList() throws Exception {
         Meeting meeting = createMeetingEntity(500L, "Weekly All-Hands", "ALL123");
         MeetingResponse response = new MeetingResponse(meeting);
 
         when(meetingService.getAllMeetings(eq(10L))).thenReturn(List.of(response));
 
-        mockMvc.perform(get("/api/meetings"))
+        mockMvc.perform(get("/api/meetings")
+                        .with(authentication(asHost())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(500L))
                 .andExpect(jsonPath("$[0].title").value("Weekly All-Hands"));
     }
 
     @Test
-    @WithMockUser(username = "host@meetmind.com", roles = "USER")
     void getMeetingByCode_ValidCode_ReturnsMeeting() throws Exception {
         Meeting meeting = createMeetingEntity(500L, "Quick Connect", "XYZ789");
         MeetingResponse response = new MeetingResponse(meeting);
 
         when(meetingService.getMeetingByCode(eq("XYZ789"), eq(10L))).thenReturn(response);
 
-        mockMvc.perform(get("/api/meetings/code/XYZ789"))
+        mockMvc.perform(get("/api/meetings/code/XYZ789")
+                        .with(authentication(asHost())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(500L))
                 .andExpect(jsonPath("$.meetingCode").value("XYZ789"));
     }
 
     @Test
-    @WithMockUser(username = "host@meetmind.com", roles = "USER")
     void deleteMeeting_ValidId_ReturnsNoContent() throws Exception {
         doNothing().when(meetingService).deleteMeeting(eq(500L), eq(10L));
 
-        mockMvc.perform(delete("/api/meetings/500"))
+        mockMvc.perform(delete("/api/meetings/500")
+                        .with(authentication(asHost())))
                 .andExpect(status().isNoContent());
     }
 }

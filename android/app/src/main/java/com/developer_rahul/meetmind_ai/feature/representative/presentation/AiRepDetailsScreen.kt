@@ -1,3 +1,4 @@
+@file:OptIn(io.livekit.android.annotations.Beta::class)
 package com.developer_rahul.meetmind_ai.feature.representative.presentation
 
 import androidx.compose.foundation.background
@@ -16,6 +17,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.components.*
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +74,19 @@ fun AiRepDetailsScreen(
                 SectionHeader(title = "Configuration")
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DetailRow(icon = Icons.Default.ChatBubble, label = "Intro Message", text = "Hello everyone, I am Rahul's AI Representative...")
+                    // Pre-built LiveKit Voice Assistant Visualizer preview
+                    VoiceAssistantBarVisualizer(
+                        agentState = AgentState.LISTENING,
+                        audioTrackRef = null,
+                        modifier = Modifier
+                            .fillMaxWidth(0.6f)
+                            .height(24.dp)
+                            .padding(start = 36.dp),
+                        barCount = 7,
+                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(NeonCyan, ElectricIndigo)
+                        )
+                    )
                     DetailRow(icon = Icons.Default.Tag, label = "Monitored Topics", text = "WebRTC, Security, Q4 Budget")
                     DetailRow(icon = Icons.Default.Videocam, label = "Identity Video", text = "Verified Approval Video (0:15)")
                 }

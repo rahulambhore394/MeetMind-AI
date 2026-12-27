@@ -46,6 +46,7 @@ public class ChatController {
     }
 
     @PostMapping("/{meetingId}/messages")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public ChatMessageResponse sendMessage(
             @PathVariable Long meetingId,
             @RequestBody ChatMessageRequest request,

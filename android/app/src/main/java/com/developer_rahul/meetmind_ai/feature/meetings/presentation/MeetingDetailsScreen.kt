@@ -40,8 +40,10 @@ import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingStatus
 import com.developer_rahul.meetmind_ai.feature.recording.presentation.RecordingItemCard
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, Beta::class)
 @Composable
 fun MeetingDetailsScreen(
     meetingId: String,
@@ -496,7 +498,17 @@ fun MeetingDetailsScreen(
                                                 date = recording.createdAt.take(10),
                                                 duration = recording.duration?.let { "${it / 60}:${String.format("%02d", it % 60)}" } ?: "Processing",
                                                 status = recording.status,
-                                                onClick = { onPlayRecording(recording.id.toString(), meeting.id.toString()) }
+                                                onClick = {
+                                                    if (recording.status.equals("COMPLETED", ignoreCase = true)) {
+                                                        onPlayRecording(recording.id.toString(), meeting.id.toString())
+                                                    } else {
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            "Recording #${recording.id} is ${recording.status.lowercase()} and not ready for playback yet.",
+                                                            android.widget.Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
                                             )
                                         }
                                     }
@@ -580,7 +592,17 @@ fun MeetingDetailsScreen(
                                             date = recording.createdAt.take(10),
                                             duration = recording.duration?.let { "${it / 60}:${String.format("%02d", it % 60)}" } ?: "Processing",
                                             status = recording.status,
-                                            onClick = { onPlayRecording(recording.id.toString(), meeting.id.toString()) }
+                                            onClick = {
+                                                if (recording.status.equals("COMPLETED", ignoreCase = true)) {
+                                                    onPlayRecording(recording.id.toString(), meeting.id.toString())
+                                                } else {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "Recording #${recording.id} is ${recording.status.lowercase()} and not ready for playback yet.",
+                                                        android.widget.Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -600,6 +622,7 @@ fun MeetingDetailsScreen(
 /**
  * Hero Card displaying status, title, host, and formatted schedule time
  */
+@OptIn(Beta::class)
 @Composable
 private fun MeetingHeroCard(
     meeting: com.developer_rahul.meetmind_ai.feature.meetings.domain.model.Meeting,
@@ -634,10 +657,29 @@ private fun MeetingHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StatusChip(
-                    text = if (isLive) "LIVE NOW 🟢" else meeting.status.name,
-                    color = if (isLive) EmeraldGreen else ElectricIndigo
-                )
+                if (isLive) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Pre-built SDK BarVisualizer wave for active ongoing meeting
+                        BarVisualizer(
+                            amplitudes = floatArrayOf(0.4f, 0.9f, 0.6f, 0.85f),
+                            modifier = Modifier.width(20.dp).height(14.dp),
+                            barWidth = 2.dp,
+                            minHeight = 3f,
+                            maxHeight = 14f,
+                            brush = androidx.compose.ui.graphics.SolidColor(EmeraldGreen)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        StatusChip(
+                            text = "LIVE NOW 🟢",
+                            color = EmeraldGreen
+                        )
+                    }
+                } else {
+                    StatusChip(
+                        text = meeting.status.name,
+                        color = ElectricIndigo
+                    )
+                }
 
                 if (formattedTime.relativeBadge.isNotBlank()) {
                     Surface(

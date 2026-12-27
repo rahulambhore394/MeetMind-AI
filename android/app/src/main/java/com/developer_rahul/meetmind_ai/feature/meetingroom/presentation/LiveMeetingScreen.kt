@@ -82,11 +82,29 @@ import com.developer_rahul.meetmind_ai.feature.meetings.presentation.MeetingView
 import com.developer_rahul.meetmind_ai.feature.translation.domain.model.Subtitle
 import com.developer_rahul.meetmind_ai.feature.translation.presentation.LiveTranslationViewModel
 import org.webrtc.VideoTrack
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import com.developer_rahul.meetmind_ai.core.ui.util.ImageUtils
+import com.developer_rahul.meetmind_ai.MeetMindApplication
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
+import io.livekit.android.compose.ui.BarVisualizer
+import io.livekit.android.compose.state.transcriptions.rememberTranscriptions
+import io.livekit.android.compose.state.rememberTracks
+import io.livekit.android.compose.sorting.sortTrackReferences
+import io.livekit.android.compose.local.ParticipantScope
+import io.livekit.android.compose.state.rememberConnectionState
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val LkDarkBg = Color(0xFF111215)
+private val LkSurface = Color(0xFF1E2024)
+private val LkBorder = Color(0xFF2E323B)
+private val LkBlue = Color(0xFF2563EB)
+private val LkControlDark = Color(0xFF2A2D35)
+private val LkGreen = Color(0xFF10B981)
+private val LkRed = Color(0xFFEF4444)
+
+@OptIn(ExperimentalMaterial3Api::class, io.livekit.android.annotations.Beta::class)
 @Composable
 fun LiveMeetingScreen(
     meetingId: String,
@@ -106,6 +124,7 @@ fun LiveMeetingScreen(
     val callState by callViewModel.uiState.collectAsState()
     val translationState by translationViewModel.uiState.collectAsState()
     val recentSubtitles by translationViewModel.subtitles.collectAsState()
+    val currentRoom by MeetMindApplication.instance.container.liveKitMediaManager.currentRoom.collectAsState()
 
     val meeting = uiState.selectedMeeting
     val isRecording = uiState.isRecording
@@ -150,6 +169,7 @@ fun LiveMeetingScreen(
         if (cameraGranted && audioGranted) {
             AudioDeviceManager.selectAudioDevice(context, "Speaker")
             callViewModel.startCall(effectiveMeetingId.takeIf { it > 0L })
+            translationViewModel.onMeetingAudioReady()
         } else {
             Toast.makeText(
                 context,
@@ -186,6 +206,7 @@ fun LiveMeetingScreen(
             permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
         } else {
             callViewModel.startCall(effectiveMeetingId.takeIf { it > 0L })
+            translationViewModel.onMeetingAudioReady()
         }
     }
 
@@ -295,6 +316,20 @@ fun LiveMeetingScreen(
 
     LaunchedEffect(meetingId) {
         meetingViewModel.loadMeetingDetails(meetingId)
+    }
+
+    LaunchedEffect(uiState.error) {
+        val err = uiState.error
+        if (!err.isNullOrBlank()) {
+            Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+            meetingViewModel.clearError()
+        }
+    }
+
+    LaunchedEffect(callState.isLoading, effectiveMeetingId) {
+        if (!callState.isLoading && effectiveMeetingId > 0L) {
+            meetingViewModel.loadMeetingDetails(meetingId)
+        }
     }
 
     if (showInviteDialog && meeting != null) {
@@ -478,7 +513,6 @@ fun LiveMeetingScreen(
             onDismiss = { showRecordingConsent = false },
             onConfirmScreenAndAudio = {
                 showRecordingConsent = false
-                RecordingService.startService(context, isAudioOnly = false)
                 val mediaProjectionManager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 recordingLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
             },
@@ -599,7 +633,7 @@ fun LiveMeetingScreen(
     }
 
     if (showAiProxySheet) {
-        val currentMeetId = meetingId.ifBlank { meeting?.id?.toString() ?: "" }
+        val currentMeetId = effectiveMeetingId.takeIf { it > 0L }?.toString() ?: meetingId
         ModalBottomSheet(
             onDismissRequest = { showAiProxySheet = false },
             containerColor = BackgroundSurface,
@@ -611,6 +645,9 @@ fun LiveMeetingScreen(
                 onBack = { showAiProxySheet = false },
                 onSuccess = { 
                     showAiProxySheet = false
+                    if (effectiveMeetingId > 0L) {
+                        meetingViewModel.refreshMeetingParticipants(effectiveMeetingId)
+                    }
                     Toast.makeText(context, "AI Proxy enabled for this meeting!", Toast.LENGTH_SHORT).show()
                 }
             )
@@ -693,7 +730,7 @@ fun LiveMeetingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0C14)) 
+            .background(Color(0xFF111215)) 
     ) {
         val currentUserId = meetingViewModel.currentUserId
         val knownUserIds = uiState.participants.mapNotNull { it.userId }.toSet()
@@ -715,8 +752,10 @@ fun LiveMeetingScreen(
             val isLocal = (currentUserId > 0L && participant.userId == currentUserId) ||
                           (participant.name.endsWith("(You)", ignoreCase = true) || participant.name.equals("You", ignoreCase = true))
             val isAiAgent = participant.role == ParticipantRole.AI_REPRESENTATIVE || participant.role == ParticipantRole.AUTOMATED_AGENT
-            val inWebRtc = participant.userId != null && callState.participants.containsKey(participant.userId)
-            val isJoined = participant.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.ParticipantStatus.JOINED || participant.isOnline
+            val hasLeft = participant.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.ParticipantStatus.LEFT ||
+                          participant.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.ParticipantStatus.DECLINED
+            val inWebRtc = !hasLeft && participant.userId != null && callState.participants.containsKey(participant.userId)
+            val isJoined = !hasLeft && (participant.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.ParticipantStatus.JOINED || participant.isOnline)
             
             isLocal || inWebRtc || isJoined || isAiAgent
         }.ifEmpty {
@@ -748,7 +787,7 @@ fun LiveMeetingScreen(
         val localUiParticipant = Participant(
             id = "local_user_$currentUserId",
             name = "You",
-            isActiveSpeaker = !isMuted,
+            isActiveSpeaker = !isMuted && (callState.participants[currentUserId]?.isSpeaking == true || translationState.isVoiceDetected),
             isOnline = true,
             isHost = isHostUser,
             videoTrack = if (!isVideoOff) callState.localVideoTrack else null,
@@ -787,10 +826,40 @@ fun LiveMeetingScreen(
             )
         }
 
+        val roomRef = currentRoom
+        val lkConnectionState = if (roomRef != null) {
+            rememberConnectionState(passedRoom = roomRef)
+        } else null
+        val lkTracks = if (roomRef != null) {
+            rememberTracks(
+                sources = listOf(io.livekit.android.room.track.Track.Source.CAMERA, io.livekit.android.room.track.Track.Source.SCREEN_SHARE),
+                passedRoom = roomRef
+            )
+        } else {
+            emptyList()
+        }
+        val sortedLkTracks = remember(lkTracks) {
+            if (lkTracks.isNotEmpty()) sortTrackReferences(lkTracks) else emptyList()
+        }
+
         val allUiParticipants = if (remoteParticipants.isEmpty()) {
             listOf(localUiParticipant)
         } else {
-            listOf(localUiParticipant) + remoteParticipants.map { toUiParticipant(it) }
+            val baseList = listOf(localUiParticipant) + remoteParticipants.map { toUiParticipant(it) }
+            if (sortedLkTracks.isNotEmpty()) {
+                val trackOrder = sortedLkTracks.mapNotNull { it.participant.identity?.value }
+                baseList.sortedWith(
+                    compareBy<Participant> { p ->
+                        val idx = trackOrder.indexOf(p.id)
+                        if (idx >= 0) idx else 999
+                    }.thenByDescending { it.isActiveSpeaker }
+                )
+            } else {
+                baseList.sortedWith(
+                    compareByDescending<Participant> { it.screenTrack != null || it.sfuScreenTrack != null }
+                        .thenByDescending { it.isActiveSpeaker }
+                )
+            }
         }
 
         LaunchedEffect(allUiParticipants, hasActiveScreenShare) {
@@ -900,7 +969,7 @@ fun LiveMeetingScreen(
                 }
         ) {
             val stageTopPadding by animateDpAsState(
-                targetValue = if (areControlsVisible) 68.dp else 0.dp,
+                targetValue = if (areControlsVisible) 92.dp else 0.dp,
                 animationSpec = tween(250),
                 label = "stageTopPadding"
             )
@@ -918,6 +987,27 @@ fun LiveMeetingScreen(
                     .padding(top = stageTopPadding, bottom = stageBottomPadding)
                     .padding(horizontal = 6.dp, vertical = 4.dp)
             ) {
+                if (lkConnectionState == io.livekit.android.room.Room.State.RECONNECTING) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .padding(8.dp),
+                        color = AmberGold.copy(alpha = 0.95f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.Black)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Reconnecting to LiveKit room...", style = Typography.labelMedium, color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
                 val pinnedParticipant = if (pinnedId != null && pinnedId != "SCREEN") {
                     allUiParticipants.find { it.id == pinnedId }
                 } else null
@@ -1373,15 +1463,30 @@ fun LiveMeetingScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(allUiParticipants, key = { it.id }) { p ->
-                            ParticipantVideoTile(
-                                participant = p,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(tileRatio),
-                                mirror = (p.id == localUiParticipant.id),
-                                isPinned = (pinnedId == p.id),
-                                onTogglePin = { pinnedId = if (pinnedId == p.id) null else p.id }
-                            )
+                            val lkParticipant = currentRoom?.remoteParticipants?.values?.find { it.identity?.value == p.id }
+                            if (lkParticipant != null) {
+                                ParticipantScope(participant = lkParticipant) {
+                                    ParticipantVideoTile(
+                                        participant = p,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(tileRatio),
+                                        mirror = (p.id == localUiParticipant.id),
+                                        isPinned = (pinnedId == p.id),
+                                        onTogglePin = { pinnedId = if (pinnedId == p.id) null else p.id }
+                                    )
+                                }
+                            } else {
+                                ParticipantVideoTile(
+                                    participant = p,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(tileRatio),
+                                    mirror = (p.id == localUiParticipant.id),
+                                    isPinned = (pinnedId == p.id),
+                                    onTogglePin = { pinnedId = if (pinnedId == p.id) null else p.id }
+                                )
+                            }
                         }
                     }
                 }
@@ -1514,8 +1619,7 @@ fun LiveMeetingScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .background(NeonCyan.copy(alpha = 0.15f), CircleShape)
-                            .border(1.5.dp, NeonCyan, CircleShape)
-                            .pulse(color = NeonCyan),
+                            .border(1.5.dp, NeonCyan, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         if (proxyAvatarBitmap != null) {
@@ -1547,6 +1651,13 @@ fun LiveMeetingScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             StatusChip(text = "TALKING", color = EmeraldGreen)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            VoiceAssistantBarVisualizer(
+                                agentState = AgentState.SPEAKING,
+                                audioTrackRef = null,
+                                modifier = Modifier.width(44.dp).height(16.dp),
+                                brush = androidx.compose.ui.graphics.SolidColor(NeonCyan)
+                            )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -1563,6 +1674,19 @@ fun LiveMeetingScreen(
 
         // Subtitles Overlay
         if (translationState.subtitlesEnabled) {
+            val roomRef = currentRoom
+            val lkTranscriptions = if (roomRef != null) {
+                rememberTranscriptions(passedRoom = roomRef)
+            } else {
+                emptyList()
+            }
+            val latestLkTranscription = lkTranscriptions.lastOrNull()?.text
+            val displayOriginalText = if (translationState.currentOriginalText.isNotBlank()) {
+                translationState.currentOriginalText
+            } else {
+                latestLkTranscription ?: ""
+            }
+
             val subtitleBottomOffset by animateDpAsState(
                 targetValue = if (areControlsVisible) 92.dp else 20.dp,
                 animationSpec = tween(250),
@@ -1577,7 +1701,7 @@ fun LiveMeetingScreen(
                     .fillMaxWidth()
             ) {
                 SubtitleOverlay(
-                    originalText = translationState.currentOriginalText,
+                    originalText = displayOriginalText,
                     subtitles = recentSubtitles,
                     errorMessage = translationState.error
                 )
@@ -1660,7 +1784,27 @@ fun AudioDeviceSelectorSheet(
         Text("Audio Output Device", style = Typography.headlineSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
         Text("Select output device for meeting audio", style = Typography.bodySmall, color = TextSecondary)
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = CardSurface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Active Route: $selectedDevice",
+                    style = Typography.bodyMedium,
+                    color = NeonCyan,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
 
         availableDevices.forEach { device ->
             val isSelected = device.equals(selectedDevice, ignoreCase = true)
@@ -1865,6 +2009,7 @@ fun ControlItem(
     }
 }
 
+@OptIn(io.livekit.android.annotations.Beta::class)
 @Composable
 fun ParticipantVideoTile(
     participant: Participant,
@@ -1877,17 +2022,17 @@ fun ParticipantVideoTile(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(CardSurface)
+            .background(LkSurface)
             .then(
                 if (isPinned) {
-                    Modifier.border(2.5.dp, Color(0xFFF59E0B), RoundedCornerShape(16.dp))
+                    Modifier.border(2.dp, Color(0xFFF59E0B), RoundedCornerShape(16.dp))
                 } else if (participant.isActiveSpeaker && participant.isOnline) {
-                    val speakerBorderColor = if (participant.isAiRep) NeonCyan else EmeraldGreen
-                    Modifier.border(2.5.dp, speakerBorderColor, RoundedCornerShape(16.dp))
+                    val speakerBorderColor = if (participant.isAiRep) NeonCyan else LkGreen
+                    Modifier.border(2.dp, speakerBorderColor, RoundedCornerShape(16.dp))
                 } else if (participant.isAiRep) {
                     Modifier.border(1.5.dp, NeonCyan.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
                 } else {
-                    Modifier.border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                    Modifier.border(1.dp, LkBorder, RoundedCornerShape(16.dp))
                 }
             )
     ) {
@@ -1920,7 +2065,7 @@ fun ParticipantVideoTile(
                     .align(Alignment.TopStart)
                     .padding(8.dp)
                     .bounceClick(),
-                color = if (isPinned) Color(0xFFF59E0B).copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.55f),
+                color = if (isPinned) Color(0xFFF59E0B).copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.6f),
                 shape = CircleShape,
                 border = if (isPinned) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)) else null
             ) {
@@ -1938,11 +2083,12 @@ fun ParticipantVideoTile(
             }
         }
 
+        // Frosted Name Badge in Bottom-Start (Official LiveKit Meet aesthetic)
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(8.dp),
-            color = Color.Black.copy(alpha = 0.65f),
+            color = Color.Black.copy(alpha = 0.70f),
             shape = RoundedCornerShape(8.dp)
         ) {
             Row(
@@ -1952,7 +2098,7 @@ fun ParticipantVideoTile(
                 Icon(
                     if (!participant.isOnline) Icons.Default.CloudOff else if (!participant.isMicOn) Icons.Default.MicOff else Icons.Default.Mic,
                     null, 
-                    tint = if (!participant.isOnline || !participant.isMicOn) RoseRed else EmeraldGreen, 
+                    tint = if (!participant.isOnline || !participant.isMicOn) LkRed else LkGreen, 
                     modifier = Modifier.size(13.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
@@ -1966,26 +2112,38 @@ fun ParticipantVideoTile(
                 )
                 if (participant.isHost) {
                     Spacer(modifier = Modifier.width(4.dp))
-                    StatusChip(text = "HOST", color = ElectricIndigo)
+                    StatusChip(text = "HOST", color = LkBlue)
                 }
                 if (participant.isAiRep) {
                     Spacer(modifier = Modifier.width(4.dp))
-                    StatusChip(text = "AI", color = NeonCyan)
+                    val agentStateBadge = if (participant.isActiveSpeaker) "AI • SPEAKING" else "AI • LISTENING"
+                    StatusChip(text = agentStateBadge, color = NeonCyan)
+                }
+                if (participant.isActiveSpeaker && participant.isOnline) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val waveAmplitudes = remember { floatArrayOf(0.4f, 0.9f, 0.6f, 1.0f, 0.5f) }
+                    BarVisualizer(
+                        amplitudes = waveAmplitudes,
+                        modifier = Modifier.width(22.dp).height(12.dp),
+                        brush = androidx.compose.ui.graphics.SolidColor(if (participant.isAiRep) NeonCyan else LkGreen),
+                        barWidth = 3.dp
+                    )
                 }
                 if (participant.screenTrack != null) {
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(Icons.Default.PresentToAll, null, tint = NeonCyan, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Default.PresentToAll, null, tint = LkBlue, modifier = Modifier.size(13.dp))
                 }
             }
         }
         
         if (participant.isActiveSpeaker && participant.isOnline) {
-            val speakerColor = if (participant.isAiRep) NeonCyan else EmeraldGreen
+            val speakerColor = if (participant.isAiRep) NeonCyan else LkGreen
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(8.dp)
-                    .background(speakerColor.copy(alpha = 0.25f), CircleShape)
+                    .background(speakerColor.copy(alpha = 0.2f), CircleShape)
+                    .border(1.dp, speakerColor.copy(alpha = 0.5f), CircleShape)
                     .padding(5.dp)
             ) {
                 Icon(
@@ -2029,200 +2187,243 @@ fun TopMeetingBar(
     Surface(
         modifier = modifier
             .statusBarsPadding()
-            .padding(horizontal = if (layout.isSmallPhone) 6.dp else 10.dp, vertical = 6.dp)
+            .padding(horizontal = if (layout.isSmallPhone) 8.dp else 12.dp, vertical = 6.dp)
             .widthIn(max = 760.dp)
-            .fillMaxWidth()
-            .glassmorphism(),
-        shape = RoundedCornerShape(24.dp),
-        color = GlassBackground
+            .fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xF216181D),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LkBorder),
+        shadowElevation = 8.dp
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (layout.isSmallPhone) 6.dp else 10.dp, vertical = if (layout.isSmallPhone) 6.dp else 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = if (layout.isSmallPhone) 10.dp else 14.dp, vertical = 10.dp)
         ) {
-            // Left: Title + Code Chip
+            // Row 1: Meeting Title & Meeting Duration + Camera Flip
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f, fill = false)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(EmeraldGreen, CircleShape)
-                        .pulse(color = EmeraldGreen)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = meetingTitle,
-                    style = Typography.titleSmall,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Surface(
-                    onClick = onCopyMeetingCode,
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier.bounceClick()
+                // Left: Live Status Dot + Meeting Name
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            meetingCode,
-                            style = Typography.labelSmall,
-                            color = NeonCyan,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Icon(Icons.Default.ContentCopy, null, tint = NeonCyan, modifier = Modifier.size(11.dp))
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .background(if (isRecording) LkRed else LkGreen, CircleShape)
+                            .pulse(color = if (isRecording) LkRed else LkGreen)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = meetingTitle,
+                        style = Typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                if (isLocked) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFF59E0B).copy(alpha = 0.2f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f))
+                Spacer(modifier = Modifier.width(10.dp))
+
+                // Right: Duration Badge + Flip Camera Button
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Meeting Duration Pill
+                    if (isRecording) {
+                        Surface(
+                            onClick = onStopRecording,
+                            color = LkRed.copy(alpha = 0.9f),
+                            shape = CircleShape,
+                            modifier = Modifier.bounceClick()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .background(Color.White, CircleShape)
+                                        .pulse(color = Color.White)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    "REC ${formatDuration(recordingDurationMs)}",
+                                    color = Color.White,
+                                    style = Typography.labelSmall,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.5f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, LkBorder.copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Schedule, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(12.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = formattedDuration,
+                                    style = Typography.labelSmall,
+                                    color = Color(0xFFE2E8F0),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    // Camera Flip Quick Switcher
+                    IconButton(
+                        onClick = onFlipCamera,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(LkControlDark, CircleShape)
+                            .bounceClick()
                     ) {
-                        Icon(
-                            Icons.Default.Lock,
-                            contentDescription = "Locked",
-                            tint = Color(0xFFF59E0B),
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp).size(10.dp)
-                        )
+                        Icon(Icons.Default.Cameraswitch, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Right Action Controls
+            // Row 2: Meeting Code Chip + Audio Device + Chat + Participants Badge
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Duration & REC Pill
-                if (isRecording) {
+                // Left: Meeting Code Pill
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Surface(
-                        onClick = onStopRecording,
-                        color = RoseRed.copy(alpha = 0.9f),
-                        shape = CircleShape,
+                        onClick = onCopyMeetingCode,
+                        shape = RoundedCornerShape(8.dp),
+                        color = LkBlue.copy(alpha = 0.15f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LkBlue.copy(alpha = 0.4f)),
                         modifier = Modifier.bounceClick()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .background(Color.White, CircleShape)
-                                    .pulse(color = Color.White)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                "REC ${formatDuration(recordingDurationMs)}",
-                                color = Color.White,
+                                text = meetingCode,
                                 style = Typography.labelSmall,
-                                fontWeight = FontWeight.Black
+                                color = Color(0xFF93C5FD),
+                                fontWeight = FontWeight.Bold
                             )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Code", tint = Color(0xFF93C5FD), modifier = Modifier.size(12.dp))
                         }
                     }
-                } else {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.4f)
-                    ) {
-                        Text(
-                            text = formattedDuration,
-                            style = Typography.labelSmall,
-                            color = TextSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+
+                    if (isLocked) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFF59E0B).copy(alpha = 0.2f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("Locked", style = Typography.labelSmall, color = Color(0xFFF59E0B), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
 
-                // Camera Flip Quick Switcher (32dp)
-                IconButton(
-                    onClick = onFlipCamera,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(Color.White.copy(alpha = 0.12f), CircleShape)
-                        .bounceClick()
+                // Right: Audio Route + Chat + Host + Participants Badge
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Default.Cameraswitch, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
+                    // Audio Route Chip
+                    Surface(
+                        onClick = onToggleAudioDevice,
+                        shape = RoundedCornerShape(8.dp),
+                        color = LkControlDark,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LkBorder.copy(alpha = 0.6f)),
+                        modifier = Modifier.bounceClick()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val audioIcon = when (selectedAudioDevice) {
+                                "Bluetooth" -> Icons.Default.BluetoothAudio
+                                "Headset" -> Icons.Default.Headset
+                                "Earpiece" -> Icons.Default.PhoneInTalk
+                                else -> Icons.Default.VolumeUp
+                            }
+                            Icon(audioIcon, contentDescription = "Audio Output", tint = Color(0xFF94A3B8), modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(selectedAudioDevice, style = Typography.labelSmall, color = Color(0xFFE2E8F0), fontWeight = FontWeight.Medium)
+                        }
+                    }
 
-                // Audio Route Quick Switcher (32dp)
-                val audioIcon = when (selectedAudioDevice) {
-                    "Bluetooth" -> Icons.Default.BluetoothAudio
-                    "Headset" -> Icons.Default.Headset
-                    "Earpiece" -> Icons.Default.PhoneInTalk
-                    else -> Icons.Default.VolumeUp
-                }
-                IconButton(
-                    onClick = onToggleAudioDevice,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(Color.White.copy(alpha = 0.12f), CircleShape)
-                        .bounceClick()
-                ) {
-                    Icon(audioIcon, contentDescription = "Audio Output", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-
-                // Chat Shortcut (32dp)
-                IconButton(
-                    onClick = onOpenChat,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(Color.White.copy(alpha = 0.12f), CircleShape)
-                        .bounceClick()
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat", tint = Color.White, modifier = Modifier.size(15.dp))
-                }
-
-                // Host Controls (if host) (32dp)
-                if (isHost && onOpenHostControls != null) {
+                    // Chat Shortcut Button
                     IconButton(
-                        onClick = onOpenHostControls,
+                        onClick = onOpenChat,
                         modifier = Modifier
-                            .size(32.dp)
-                            .background(Color(0xFFF59E0B).copy(alpha = 0.15f), CircleShape)
+                            .size(28.dp)
+                            .background(LkControlDark, CircleShape)
                             .bounceClick()
                     ) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = "Host Controls", tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat", tint = Color.White, modifier = Modifier.size(13.dp))
                     }
-                }
 
-                // Participants Badge Button
-                Surface(
-                    onClick = onOpenParticipants,
-                    shape = CircleShape,
-                    color = ElectricIndigo.copy(alpha = 0.25f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.5f)),
-                    modifier = Modifier.bounceClick()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    // Host Controls (if host)
+                    if (isHost && onOpenHostControls != null) {
+                        IconButton(
+                            onClick = onOpenHostControls,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .background(Color(0xFFF59E0B).copy(alpha = 0.2f), CircleShape)
+                                .bounceClick()
+                        ) {
+                            Icon(Icons.Default.AdminPanelSettings, contentDescription = "Host Controls", tint = Color(0xFFF59E0B), modifier = Modifier.size(14.dp))
+                        }
+                    }
+
+                    // Participants Count Badge Button
+                    Surface(
+                        onClick = onOpenParticipants,
+                        shape = CircleShape,
+                        color = LkBlue.copy(alpha = 0.2f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LkBlue.copy(alpha = 0.5f)),
+                        modifier = Modifier.bounceClick()
                     ) {
-                        Icon(Icons.Default.People, null, tint = ElectricIndigo, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            "$totalParticipants",
-                            color = TextPrimary,
-                            style = Typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.People, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                "$totalParticipants",
+                                color = Color.White,
+                                style = Typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -2246,9 +2447,9 @@ fun MeetingBottomDock(
 ) {
     val layout = LocalResponsiveLayout.current
     val isSmall = layout.isSmallPhone
-    val btnSize = if (isSmall) 40.dp else 48.dp
-    val endBtnSize = if (isSmall) 42.dp else 50.dp
-    val iconSize = if (isSmall) 18.dp else 22.dp
+    val btnSize = if (isSmall) 42.dp else 48.dp
+    val endBtnSize = if (isSmall) 44.dp else 50.dp
+    val iconSize = if (isSmall) 20.dp else 22.dp
 
     Surface(
         modifier = modifier
@@ -2258,13 +2459,13 @@ fun MeetingBottomDock(
             .fillMaxWidth()
             .shadow(16.dp, RoundedCornerShape(32.dp)),
         shape = RoundedCornerShape(32.dp),
-        color = Color(0xEE1E222D),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+        color = Color(0xE61E2025),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LkBorder)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isSmall) 8.dp else 14.dp, vertical = if (isSmall) 8.dp else 10.dp),
+                .padding(horizontal = if (isSmall) 10.dp else 16.dp, vertical = if (isSmall) 8.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -2272,8 +2473,8 @@ fun MeetingBottomDock(
             MeetingControlButton(
                 icon = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                 isActive = !isMuted,
-                activeColor = Color(0xFF3C4043),
-                inactiveColor = RoseRed,
+                activeColor = LkControlDark,
+                inactiveColor = LkRed,
                 size = btnSize,
                 iconSize = iconSize,
                 onClick = onToggleMic
@@ -2283,8 +2484,8 @@ fun MeetingBottomDock(
             MeetingControlButton(
                 icon = if (isVideoOff) Icons.Default.VideocamOff else Icons.Default.Videocam,
                 isActive = !isVideoOff,
-                activeColor = Color(0xFF3C4043),
-                inactiveColor = RoseRed,
+                activeColor = LkControlDark,
+                inactiveColor = LkRed,
                 size = btnSize,
                 iconSize = iconSize,
                 onClick = onToggleVideo
@@ -2294,9 +2495,9 @@ fun MeetingBottomDock(
             MeetingControlButton(
                 icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.PresentToAll,
                 isActive = isScreenSharing,
-                activeColor = NeonCyan,
-                inactiveColor = Color(0xFF3C4043),
-                contentColor = if (isScreenSharing) Color.Black else Color.White,
+                activeColor = LkBlue,
+                inactiveColor = LkControlDark,
+                contentColor = Color.White,
                 size = btnSize,
                 iconSize = iconSize,
                 onClick = onToggleScreenShare
@@ -2306,7 +2507,7 @@ fun MeetingBottomDock(
             MeetingControlButton(
                 icon = Icons.Default.MoreHoriz,
                 isActive = false,
-                inactiveColor = Color(0xFF3C4043),
+                inactiveColor = LkControlDark,
                 size = btnSize,
                 iconSize = iconSize,
                 onClick = onOpenMore
@@ -2316,7 +2517,7 @@ fun MeetingBottomDock(
             Surface(
                 onClick = onEndCall,
                 shape = CircleShape,
-                color = RoseRed,
+                color = LkRed,
                 shadowElevation = 8.dp,
                 modifier = Modifier
                     .size(endBtnSize)
@@ -2349,10 +2550,10 @@ fun SoloMeetingInvitationCard(
         modifier = modifier
             .padding(20.dp)
             .fillMaxWidth()
-            .shadow(20.dp, RoundedCornerShape(24.dp)),
-        shape = RoundedCornerShape(24.dp),
-        color = Color(0xE61A1E29),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+            .shadow(20.dp, RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp),
+        color = LkSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, LkBorder)
     ) {
         Box(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
             if (onDismiss != null) {
@@ -2361,13 +2562,13 @@ fun SoloMeetingInvitationCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(28.dp)
-                        .background(Color.White.copy(alpha = 0.1f), CircleShape)
+                        .background(LkControlDark, CircleShape)
                         .bounceClick()
                 ) {
                     Icon(
                         Icons.Default.Close,
                         contentDescription = "Dismiss",
-                        tint = TextSecondary,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -2380,13 +2581,13 @@ fun SoloMeetingInvitationCard(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .background(ElectricIndigo.copy(alpha = 0.2f), CircleShape),
+                        .background(LkBlue.copy(alpha = 0.15f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.PersonAdd,
                         contentDescription = null,
-                        tint = ElectricIndigo,
+                        tint = Color(0xFF60A5FA),
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -2394,7 +2595,7 @@ fun SoloMeetingInvitationCard(
                 Text(
                     "You're the only one here",
                     style = Typography.titleMedium,
-                    color = TextPrimary,
+                    color = Color.White,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
@@ -2402,16 +2603,16 @@ fun SoloMeetingInvitationCard(
                 Text(
                     "Share this meeting link with others you want in the call",
                     style = Typography.bodySmall,
-                    color = TextSecondary,
+                    color = Color(0xFF94A3B8),
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Surface(
                     onClick = onCopyCode,
-                    color = CardSurface,
+                    color = LkControlDark,
                     shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LkBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .bounceClick()
@@ -2425,12 +2626,12 @@ fun SoloMeetingInvitationCard(
                             meetingCode,
                             style = Typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = NeonCyan
+                            color = Color(0xFF60A5FA)
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Copy", style = Typography.labelSmall, color = TextSecondary)
+                            Text("Copy", style = Typography.labelSmall, color = Color(0xFF94A3B8))
                             Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Default.ContentCopy, null, tint = TextPrimary, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.ContentCopy, null, tint = Color.White, modifier = Modifier.size(14.dp))
                         }
                     }
                 }
@@ -2447,7 +2648,7 @@ fun SoloMeetingInvitationCard(
                             .weight(1f)
                             .bounceClick(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                        colors = ButtonDefaults.buttonColors(containerColor = LkBlue)
                     ) {
                         Icon(Icons.Default.Share, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
@@ -2460,11 +2661,11 @@ fun SoloMeetingInvitationCard(
                             .weight(1f)
                             .bounceClick(),
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f))
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LkBorder)
                     ) {
-                        Icon(Icons.Default.PersonAdd, null, tint = NeonCyan, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.PersonAdd, null, tint = Color(0xFF60A5FA), modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Invite Email", color = NeonCyan, fontWeight = FontWeight.Bold, style = Typography.labelSmall)
+                        Text("Invite Email", color = Color(0xFF60A5FA), fontWeight = FontWeight.Bold, style = Typography.labelSmall)
                     }
                 }
             }
@@ -2942,6 +3143,7 @@ fun InMeetingChatSheetContent(
     )
 ) {
     val uiState by chatViewModel.uiState.collectAsState()
+    val currentRoom by MeetMindApplication.instance.container.liveKitMediaManager.currentRoom.collectAsState()
 
     LaunchedEffect(meetingId) {
         val numId = meetingId.toLongOrNull() ?: -1L
@@ -2949,6 +3151,8 @@ fun InMeetingChatSheetContent(
             chatViewModel.updateMeetingId(numId)
         }
     }
+
+    val displayMessages = uiState.messages
 
     Column(
         modifier = Modifier
@@ -2975,7 +3179,7 @@ fun InMeetingChatSheetContent(
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text("In-Meeting Live Chat", style = Typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("Real-time communication", style = Typography.labelSmall, color = EmeraldGreen)
+                    Text(if (currentRoom != null) "Real-time meeting chat active" else "Real-time communication", style = Typography.labelSmall, color = EmeraldGreen)
                 }
             }
 
@@ -2986,7 +3190,7 @@ fun InMeetingChatSheetContent(
 
         Spacer(Modifier.height(16.dp))
 
-        if (uiState.isLoading && uiState.messages.isEmpty()) {
+        if (uiState.isLoading && displayMessages.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = NeonCyan)
             }
@@ -2998,10 +3202,10 @@ fun InMeetingChatSheetContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 reverseLayout = true
             ) {
-                items(uiState.messages, key = { it.id }) { chatMessage ->
+                items(displayMessages, key = { it.id }) { chatMessage ->
                     ChatBubble(chatMessage)
                 }
-                if (uiState.messages.isEmpty() && !uiState.isLoading) {
+                if (displayMessages.isEmpty() && !uiState.isLoading) {
                     item {
                         Box(
                             modifier = Modifier
@@ -3046,7 +3250,9 @@ fun InMeetingChatSheetContent(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Surface(
-                onClick = chatViewModel::sendMessage,
+                onClick = {
+                    chatViewModel.sendMessage()
+                },
                 enabled = !isChatDisabled && uiState.pendingMessage.isNotBlank(),
                 shape = CircleShape,
                 color = if (!isChatDisabled && uiState.pendingMessage.isNotBlank()) NeonCyan else GlassWhite,

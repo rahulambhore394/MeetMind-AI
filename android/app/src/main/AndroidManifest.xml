@@ -39,15 +39,13 @@
 
     <application
         android:name="com.developer_rahul.meetmind_ai.MeetMindApplication"
-        android:allowBackup="true"
-        android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="${networkSecurityConfig}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MeetMind_AI"
-        android:usesCleartextTraffic="true">
+        android:theme="@style/Theme.MeetMind_AI">
 
         <!-- Services -->
         <!-- Service for handling screen recording and media projection -->
@@ -103,7 +101,8 @@
                     android:pathPrefix="/join" />
             </intent-filter>
 
-            <!-- Web & Local Fallback Deep Links (without autoVerify to prevent failing App Link validation) -->
+            <!-- Web Fallback Deep Links (without autoVerify to prevent failing App Link validation).
+                 Cleartext localhost/emulator links live in src/debug/AndroidManifest.xml only. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -116,16 +115,6 @@
                     android:scheme="https"
                     android:host="meetmind-ai.vercel.app"
                     android:pathPrefix="/join" />
-                <data
-                    android:scheme="http"
-                    android:host="localhost"
-                    android:port="8080"
-                    android:pathPrefix="/invite" />
-                <data
-                    android:scheme="http"
-                    android:host="10.0.2.2"
-                    android:port="8080"
-                    android:pathPrefix="/invite" />
             </intent-filter>
         </activity>
     </application>

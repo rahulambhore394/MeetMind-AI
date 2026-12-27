@@ -91,6 +91,17 @@ class ConfigureAiRepViewModel(
         _uiState.update { it.copy(error = msg) }
     }
 
+    fun consumeSaveSuccess() {
+        _uiState.update { it.copy(saveSuccess = false) }
+    }
+
+    fun loadForMeeting(meetingId: Long?) {
+        _uiState.update { it.copy(saveSuccess = false, error = null) }
+        if (meetingId != null && meetingId > 0L) {
+            loadExistingRepresentative(meetingId)
+        }
+    }
+
     fun selectMeeting(meeting: Meeting) {
         _uiState.update { it.copy(selectedMeeting = meeting, error = null) }
         loadExistingRepresentative(meeting.id)

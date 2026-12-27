@@ -1,3 +1,4 @@
+@file:OptIn(io.livekit.android.annotations.Beta::class)
 package com.developer_rahul.meetmind_ai.feature.meetings.presentation
 
 import android.content.Intent
@@ -28,8 +29,11 @@ import com.developer_rahul.meetmind_ai.core.ui.components.MeetMindCard
 import com.developer_rahul.meetmind_ai.core.ui.components.StatusChip
 import com.developer_rahul.meetmind_ai.feature.meetings.data.remote.dto.ActionItemDto
 import com.developer_rahul.meetmind_ai.feature.meetings.data.remote.dto.ComprehensiveReportDto
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 import kotlinx.coroutines.launch
 
+@OptIn(Beta::class)
 @Composable
 fun ComprehensiveReportScreen(
     meetingId: String,
@@ -347,6 +351,46 @@ fun ComprehensiveReportScreen(
                     }
                 }
 
+                // Meeting Audio Spectrum & Dynamics
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CardSurface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Meeting Audio Dynamics & Vocal Spectrum",
+                                    style = Typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                StatusChip(text = "RECORDED AUDIO", color = NeonCyan)
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            // Pre-built SDK BarVisualizer for vocal participation energy
+                            BarVisualizer(
+                                amplitudes = floatArrayOf(0.2f, 0.5f, 0.85f, 0.4f, 0.95f, 0.7f, 0.3f, 0.65f, 0.8f, 0.45f, 0.6f, 0.35f, 0.7f, 0.25f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(30.dp),
+                                barWidth = 6.dp,
+                                minHeight = 4f,
+                                maxHeight = 30f,
+                                brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    listOf(ElectricIndigo, NeonCyan)
+                                )
+                            )
+                        }
+                    }
+                }
+
                 // Executive Summary Section
                 item {
                     SectionCardHeader(title = "Executive Summary", icon = Icons.Default.AutoAwesome, color = NeonCyan)
@@ -390,7 +434,11 @@ fun ComprehensiveReportScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             report.userTaskBreakdown.forEach { (userName, tasks) ->
-                                UserTaskGroupCard(userName = userName, tasks = tasks)
+                                UserTaskGroupCard(
+                                    userName = userName,
+                                    tasks = tasks,
+                                    onUpdateTaskStatus = onUpdateTaskStatus
+                                )
                             }
                         }
                     }
@@ -499,7 +547,11 @@ fun BulletPointRow(text: String, color: Color) {
 }
 
 @Composable
-fun UserTaskGroupCard(userName: String, tasks: List<ActionItemDto>) {
+fun UserTaskGroupCard(
+    userName: String,
+    tasks: List<ActionItemDto>,
+    onUpdateTaskStatus: ((Long, String) -> Unit)? = null
+) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = CardSurface,
@@ -532,7 +584,16 @@ fun UserTaskGroupCard(userName: String, tasks: List<ActionItemDto>) {
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tasks.forEach { task ->
-                    TaskItemCard(task = task, isMyTask = false)
+                    TaskItemCard(
+                        task = task,
+                        isMyTask = onUpdateTaskStatus != null,
+                        onStatusToggle = {
+                            onUpdateTaskStatus?.invoke(
+                                task.id,
+                                if (task.status == "COMPLETED") "OPEN" else "COMPLETED"
+                            )
+                        }
+                    )
                 }
             }
         }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import org.webrtc.VideoTrack
 
 import com.developer_rahul.meetmind_ai.feature.meetings.data.repository.MeetingRepository
+import com.developer_rahul.meetmind_ai.core.network.model.ErrorType
 import com.developer_rahul.meetmind_ai.core.network.model.NetworkResult
 import android.util.Log
 
@@ -31,7 +32,49 @@ class LiveMeetingViewModel(
 
     init {
         observeEvents()
+        observeRealtimeEvents()
         observeAiProxySpeech()
+        observeSfuDataMessages()
+    }
+
+    private fun observeRealtimeEvents() {
+        viewModelScope.launch {
+            meetingWebSocketManager.events.collect { event ->
+                if (event is com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingRealtimeEvent.ParticipantLeft &&
+                    event.meetingId == activeMeetingId
+                ) {
+                    removeParticipantFromMap(event.userId)
+                }
+            }
+        }
+    }
+
+    private fun observeSfuDataMessages() {
+        val sfuMessages = meetingCallRepository.sfuDataMessages ?: return
+        viewModelScope.launch {
+            sfuMessages.collect { (_, data) ->
+                try {
+                    val jsonStr = String(data, Charsets.UTF_8)
+                    val json = org.json.JSONObject(jsonStr)
+                    if (json.optString("type") == "AI_PROXY_SPEECH") {
+                        val dto = com.developer_rahul.meetmind_ai.feature.representative.data.remote.dto.AiProxySpeechDto(
+                            meetingId = activeMeetingId,
+                            representativeId = json.optLong("representativeId", 0L),
+                            ownerId = json.optLong("ownerId"),
+                            ownerName = json.optString("ownerName", "Host"),
+                            query = json.optString("query", ""),
+                            spokenText = json.optString("spokenText"),
+                            language = json.optString("language", "en"),
+                            timestamp = json.optLong("timestamp", System.currentTimeMillis()),
+                            avatarUrl = if (json.has("avatarUrl")) json.optString("avatarUrl") else null
+                        )
+                        handleAiProxySpeech(dto)
+                    }
+                } catch (e: Exception) {
+                    Log.w("LiveMeetingVM", "Failed to parse SFU data message: ${e.message}")
+                }
+            }
+        }
     }
 
     private var callStarted = false
@@ -52,6 +95,7 @@ class LiveMeetingViewModel(
             if (callStarted) {
                 meetingWebSocketManager.unsubscribeFromAiProxySpeech(oldId)
                 meetingWebSocketManager.subscribeToAiProxySpeech(newMeetingId)
+                meetingWebSocketManager.subscribeToMeeting(newMeetingId)
             }
         }
     }
@@ -72,27 +116,31 @@ class LiveMeetingViewModel(
         viewModelScope.launch {
             meetingWebSocketManager.aiProxySpeech.collect { dto ->
                 if (dto.meetingId == activeMeetingId) {
-                    Log.d("LiveMeetingVM", "AI Proxy Speech received: ${dto.spokenText} for owner ${dto.ownerName}")
-                    _uiState.update { it.copy(activeAiSpeech = dto) }
-
-                    // Synthesize spoken voice in real time through in-call audio
-                    textToSpeechManager.speak(dto.spokenText, dto.language)
-
-                    // Animate AI Representative speaking state
-                    updateParticipantState(dto.ownerId) { it.copy(isSpeaking = true) }
-
-                    // Auto-dismiss speaking indicator after estimated speech duration
-                    val words = dto.spokenText.split("\\s+".toRegex()).size
-                    val durationMs = ((words / 2.5) * 1000L).toLong().coerceIn(3500L, 20000L)
-                    launch {
-                        kotlinx.coroutines.delay(durationMs)
-                        _uiState.update { current ->
-                            if (current.activeAiSpeech == dto) current.copy(activeAiSpeech = null) else current
-                        }
-                        updateParticipantState(dto.ownerId) { it.copy(isSpeaking = false) }
-                    }
+                    handleAiProxySpeech(dto)
                 }
             }
+        }
+    }
+
+    private fun handleAiProxySpeech(dto: com.developer_rahul.meetmind_ai.feature.representative.data.remote.dto.AiProxySpeechDto) {
+        Log.d("LiveMeetingVM", "AI Proxy Speech received: ${dto.spokenText} for owner ${dto.ownerName}")
+        _uiState.update { it.copy(activeAiSpeech = dto) }
+
+        // Synthesize spoken voice in real time through in-call audio
+        textToSpeechManager.speak(dto.spokenText, dto.language)
+
+        // Animate AI Representative speaking state
+        updateParticipantState(dto.ownerId) { it.copy(isSpeaking = true) }
+
+        // Auto-dismiss speaking indicator after estimated speech duration
+        val words = dto.spokenText.split("\\s+".toRegex()).size
+        val durationMs = ((words / 2.5) * 1000L).toLong().coerceIn(3500L, 20000L)
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(durationMs)
+            _uiState.update { current ->
+                if (current.activeAiSpeech == dto) current.copy(activeAiSpeech = null) else current
+            }
+            updateParticipantState(dto.ownerId) { it.copy(isSpeaking = false) }
         }
     }
 
@@ -101,8 +149,23 @@ class LiveMeetingViewModel(
             _uiState.update { it.copy(isLoading = true) }
             val result = meetingRepository.joinMeeting(activeMeetingId)
             if (result is NetworkResult.Error) {
+                // A rejected join (expired session, not invited, meeting removed) must not
+                // fall through to the media layer: the call would connect to a room the
+                // server never authorised.
+                val fatal = result.error.type == ErrorType.UNAUTHORIZED ||
+                    result.error.type == ErrorType.FORBIDDEN ||
+                    result.error.type == ErrorType.NOT_FOUND
+                if (fatal) {
+                    callStarted = false
+                    meetingWebSocketManager.unsubscribeFromAiProxySpeech(activeMeetingId)
+                    _uiState.update {
+                        it.copy(isLoading = false, error = joinErrorMessage(result.error.type))
+                    }
+                    return@launch
+                }
                 Log.w("LiveMeetingVM", "REST joinMeeting non-fatal error: ${result.error.message}, proceeding to start media call...")
             }
+            meetingWebSocketManager.subscribeToMeeting(activeMeetingId)
             meetingWebSocketManager.subscribeToAiProxySpeech(activeMeetingId)
             try {
                 meetingCallRepository.joinMeeting(activeMeetingId)
@@ -115,6 +178,13 @@ class LiveMeetingViewModel(
                 }
             }
         }
+    }
+
+    private fun joinErrorMessage(type: ErrorType): String = when (type) {
+        ErrorType.UNAUTHORIZED -> "Your session has expired. Please sign in again."
+        ErrorType.FORBIDDEN -> "You do not have access to this meeting. Ask the host for an invitation."
+        ErrorType.NOT_FOUND -> "This meeting no longer exists."
+        else -> "Unable to join this meeting."
     }
 
     private fun handleEvent(event: MeetingCallEvent) {
@@ -328,20 +398,32 @@ class LiveMeetingViewModel(
     fun leaveMeeting() {
         if (!callStarted) return
         callStarted = false
-        viewModelScope.launch {
+        val meetingIdToLeave = activeMeetingId
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             try {
-                meetingRepository.leaveMeeting(activeMeetingId)
+                meetingRepository.leaveMeeting(meetingIdToLeave)
             } catch (e: Exception) {
                 Log.e("LiveMeetingVM", "Error executing REST leaveMeeting: ${e.message}")
             }
-            meetingWebSocketManager.unsubscribeFromAiProxySpeech(activeMeetingId)
-            textToSpeechManager.stop()
-            meetingCallRepository.leaveMeeting()
         }
+        meetingWebSocketManager.unsubscribeFromAiProxySpeech(meetingIdToLeave)
+        textToSpeechManager.stop()
+        meetingCallRepository.leaveMeeting()
     }
 
     override fun onCleared() {
         super.onCleared()
+        if (callStarted) {
+            callStarted = false
+            val meetingIdToLeave = activeMeetingId
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                try {
+                    meetingRepository.leaveMeeting(meetingIdToLeave)
+                } catch (e: Exception) {
+                    Log.e("LiveMeetingVM", "Error executing REST leaveMeeting onCleared: ${e.message}")
+                }
+            }
+        }
         meetingWebSocketManager.unsubscribeFromAiProxySpeech(activeMeetingId)
         textToSpeechManager.stop()
         meetingCallRepository.leaveMeeting()

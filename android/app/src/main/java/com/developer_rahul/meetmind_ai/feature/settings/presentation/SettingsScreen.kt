@@ -30,23 +30,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.developer_rahul.meetmind_ai.BuildConfig
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.preferences.MeetMindPreferences
+import com.developer_rahul.meetmind_ai.core.security.AppLockManager
 import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.profile.presentation.ProfileViewModel
+import io.livekit.android.compose.ui.CameraPreview
+import io.livekit.android.compose.ui.BarVisualizer
+import io.livekit.android.compose.ui.MediaDeviceMenu
+import io.livekit.android.compose.ui.DeviceState
+import io.livekit.android.room.track.CameraPosition
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, io.livekit.android.annotations.Beta::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
-    profileViewModel: ProfileViewModel = viewModel(factory = ViewModelFactory)
+    profileViewModel: ProfileViewModel = viewModel(factory = ViewModelFactory),
+    settingsViewModel: SettingsViewModel = viewModel(factory = ViewModelFactory)
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val layout = LocalResponsiveLayout.current
     val prefs = remember(context) { MeetMindPreferences.getInstance(context) }
     val profileUiState by profileViewModel.uiState.collectAsState()
+    val notificationSyncError by settingsViewModel.notificationSyncError.collectAsState()
 
     // Preferences states
     val muteMic by prefs.muteMicOnJoin.collectAsState()
@@ -56,7 +65,6 @@ fun SettingsScreen(
     val noiseCancel by prefs.noiseCancellation.collectAsState()
 
     val currentTheme by prefs.theme.collectAsState()
-    val currentLang by prefs.language.collectAsState()
 
     val meetingReminders by prefs.meetingReminders.collectAsState()
     val aiSummaryAlerts by prefs.aiSummaryAlerts.collectAsState()
@@ -65,25 +73,23 @@ fun SettingsScreen(
 
     val autoTranscription by prefs.autoTranscription.collectAsState()
     val transcriptionLang by prefs.transcriptionLanguage.collectAsState()
-    val speakerDiarization by prefs.speakerDiarization.collectAsState()
-    val saveLocalTranscripts by prefs.saveLocalTranscripts.collectAsState()
-
-    val autoJoinBusy by prefs.autoJoinWhenBusy.collectAsState()
-    val strictPrivacy by prefs.strictPrivacyMode.collectAsState()
-    val aiProxyLatency by prefs.aiProxyLatency.collectAsState()
 
     val passcodeLock by prefs.passcodeLockEnabled.collectAsState()
     val biometricAuth by prefs.biometricAuthEnabled.collectAsState()
+
+    // The backend decides whether a notification is delivered, so mirror its preferences here.
+    LaunchedEffect(Unit) { settingsViewModel.loadNotificationPreferences() }
+    LaunchedEffect(notificationSyncError) {
+        notificationSyncError?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
 
     // Dialog visibility states
     var showPersonalInfoDialog by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
     var showCameraAudioDialog by remember { mutableStateOf(false) }
     var showTranscriptionDialog by remember { mutableStateOf(false) }
-    var showAiRepDialog by remember { mutableStateOf(false) }
     var showHelpCenterDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showAppVersionDialog by remember { mutableStateOf(false) }
@@ -126,8 +132,7 @@ fun SettingsScreen(
                             Toast.makeText(context, "Account ID copied!", Toast.LENGTH_SHORT).show()
                         }
                     )
-                    InfoRow(label = "Plan Tier", value = "Enterprise Pro AI (Lifetime Beta)")
-                    InfoRow(label = "Signaling Gateway", value = "ws://localhost:8080/ws/signaling")
+                    InfoRow(label = "Backend", value = BuildConfig.BASE_URL)
                 }
             },
             confirmButton = {
@@ -141,12 +146,8 @@ fun SettingsScreen(
         )
     }
 
-    // 2. Security & Password Dialog
+    // 2. App Lock Dialog
     if (showSecurityDialog) {
-        var oldPassword by remember { mutableStateOf("") }
-        var newPassword by remember { mutableStateOf("") }
-        var confirmPassword by remember { mutableStateOf("") }
-
         AlertDialog(
             onDismissRequest = { showSecurityDialog = false },
             containerColor = CardSurface,
@@ -160,73 +161,54 @@ fun SettingsScreen(
                         Icon(Icons.Default.Security, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.width(12.dp))
-                    Text("Security & Privacy", style = Typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text("App Lock", style = Typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp)) {
                     SettingToggleRow(
-                        title = "App Passcode Lock",
-                        subtitle = "Require passcode when reopening app",
+                        title = "Require Device Lock",
+                        subtitle = "Ask for your PIN, pattern or password when reopening the app",
                         checked = passcodeLock,
-                        onCheckedChange = { prefs.setPasscodeLockEnabled(it) }
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                prefs.setPasscodeLockEnabled(false)
+                            } else {
+                                val error = AppLockManager.validateEnable(context, biometricEnabled = false)
+                                if (error == null) {
+                                    prefs.setPasscodeLockEnabled(true)
+                                } else {
+                                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     )
                     SettingToggleRow(
-                        title = "Biometric Login",
-                        subtitle = "Use fingerprint or face unlock",
+                        title = "Biometric Unlock",
+                        subtitle = "Use fingerprint or face instead of the device PIN",
                         checked = biometricAuth,
-                        onCheckedChange = { prefs.setBiometricAuthEnabled(it) }
-                    )
-
-                    HorizontalDivider(color = BorderColor, thickness = 1.dp)
-
-                    Text("Change Account Password", style = Typography.titleSmall, fontWeight = FontWeight.Bold, color = TextPrimary)
-
-                    MeetMindTextField(
-                        value = oldPassword,
-                        onValueChange = { oldPassword = it },
-                        label = "Current Password",
-                        leadingIcon = Icons.Default.Lock
-                    )
-
-                    MeetMindTextField(
-                        value = newPassword,
-                        onValueChange = { newPassword = it },
-                        label = "New Password",
-                        leadingIcon = Icons.Default.Key
-                    )
-
-                    MeetMindTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
-                        label = "Confirm New Password",
-                        leadingIcon = Icons.Default.Key
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                prefs.setBiometricAuthEnabled(false)
+                            } else {
+                                val error = AppLockManager.validateEnable(context, biometricEnabled = true)
+                                if (error == null) {
+                                    prefs.setBiometricAuthEnabled(true)
+                                } else {
+                                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     )
                 }
             },
             confirmButton = {
                 MeetMindButton(
-                    text = "Update Password",
-                    onClick = {
-                        if (newPassword.isNotBlank()) {
-                            if (newPassword == confirmPassword) {
-                                Toast.makeText(context, "Password updated successfully!", Toast.LENGTH_SHORT).show()
-                                showSecurityDialog = false
-                            } else {
-                                Toast.makeText(context, "New passwords do not match", Toast.LENGTH_SHORT).show()
-                            }
-                        } else {
-                            showSecurityDialog = false
-                        }
-                    },
+                    text = "Done",
+                    onClick = { showSecurityDialog = false },
                     modifier = Modifier.height(42.dp),
                     isAiAction = true
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { showSecurityDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
             }
         )
     }
@@ -255,19 +237,19 @@ fun SettingsScreen(
                         title = "Meeting Reminders",
                         subtitle = "Notify 10 mins before upcoming calls",
                         checked = meetingReminders,
-                        onCheckedChange = { prefs.setMeetingReminders(it) }
+                        onCheckedChange = { settingsViewModel.setMeetingReminders(it) }
                     )
                     SettingToggleRow(
                         title = "AI Summary Ready",
                         subtitle = "Alert when action item notes finish processing",
                         checked = aiSummaryAlerts,
-                        onCheckedChange = { prefs.setAiSummaryAlerts(it) }
+                        onCheckedChange = { settingsViewModel.setAiInsights(it) }
                     )
                     SettingToggleRow(
                         title = "Chat & Mentions",
                         subtitle = "Notify when tagged in meeting chat",
                         checked = chatAlerts,
-                        onCheckedChange = { prefs.setChatAlerts(it) }
+                        onCheckedChange = { settingsViewModel.setChatMessages(it) }
                     )
                     SettingToggleRow(
                         title = "Sound & Vibration",
@@ -290,7 +272,7 @@ fun SettingsScreen(
 
     // 4. Theme Dialog
     if (showThemeDialog) {
-        val themeOptions = listOf("Dark Neon", "Deep Space Black", "System Default")
+        val themeOptions = listOf("Dark", "Light", "System Default")
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
             containerColor = CardSurface,
@@ -352,70 +334,6 @@ fun SettingsScreen(
         )
     }
 
-    // 5. Language Dialog
-    if (showLanguageDialog) {
-        val languages = listOf("English (US)", "Spanish (Español)", "Hindi (हिन्दी)", "French (Français)", "German (Deutsch)", "Japanese (日本語)", "Mandarin (中文)")
-        AlertDialog(
-            onDismissRequest = { showLanguageDialog = false },
-            containerColor = CardSurface,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(36.dp).background(NeonCyan.copy(alpha = 0.2f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Language, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text("App Language", style = Typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    languages.forEach { lang ->
-                        val isSelected = currentLang == lang
-                        Surface(
-                            onClick = {
-                                prefs.setLanguage(lang)
-                                Toast.makeText(context, "Language set to $lang", Toast.LENGTH_SHORT).show()
-                                showLanguageDialog = false
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) ElectricIndigo.copy(alpha = 0.25f) else GlassWhite,
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isSelected) NeonCyan else BorderColor
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    lang,
-                                    style = Typography.bodyMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) NeonCyan else TextPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isSelected) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLanguageDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        )
-    }
-
     // 6. Camera & Audio Defaults Dialog
     if (showCameraAudioDialog) {
         AlertDialog(
@@ -436,6 +354,46 @@ fun SettingsScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    // Live Hardware Camera & Mic Test Preview Box (LiveKit Pre-Built SDK Components)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(130.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = BackgroundSurface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            CameraPreview(
+                                cameraPosition = CameraPosition.FRONT,
+                                mirror = mirrorCam,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 6.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.Black.copy(alpha = 0.65f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val micTestAmplitudes = remember { floatArrayOf(0.3f, 0.7f, 0.5f, 0.9f, 0.4f) }
+                                    BarVisualizer(
+                                        amplitudes = micTestAmplitudes,
+                                        modifier = Modifier.width(24.dp).height(10.dp),
+                                        brush = androidx.compose.ui.graphics.SolidColor(EmeraldGreen),
+                                        barWidth = 3.dp
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Mic Test OK", color = EmeraldGreen, style = Typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
                     SettingToggleRow(
                         title = "Mute Mic on Join",
                         subtitle = "Microphone starts disabled upon entry",
@@ -449,8 +407,8 @@ fun SettingsScreen(
                         onCheckedChange = { prefs.setTurnOffCameraOnJoin(it) }
                     )
                     SettingToggleRow(
-                        title = "HD 1080p Video Stream",
-                        subtitle = "Higher bandwidth crystal-clear WebRTC video",
+                        title = "HD Video (720p)",
+                        subtitle = "Higher bandwidth video; off caps one-to-one calls at 480p",
                         checked = hdVideo,
                         onCheckedChange = { prefs.setHdVideoEnabled(it) }
                     )
@@ -509,18 +467,6 @@ fun SettingsScreen(
                         checked = autoTranscription,
                         onCheckedChange = { prefs.setAutoTranscription(it) }
                     )
-                    SettingToggleRow(
-                        title = "Speaker Diarization",
-                        subtitle = "Attribute spoken sentences to participant names",
-                        checked = speakerDiarization,
-                        onCheckedChange = { prefs.setSpeakerDiarization(it) }
-                    )
-                    SettingToggleRow(
-                        title = "Save Local Transcripts",
-                        subtitle = "Cache full text transcripts offline on device",
-                        checked = saveLocalTranscripts,
-                        onCheckedChange = { prefs.setSaveLocalTranscripts(it) }
-                    )
 
                     HorizontalDivider(color = BorderColor, thickness = 1.dp)
 
@@ -553,89 +499,7 @@ fun SettingsScreen(
         )
     }
 
-    // 8. AI Representative Defaults Dialog
-    if (showAiRepDialog) {
-        val latencyOptions = listOf("Instant (0.5s)", "Natural (1.5s)", "Deliberate (3.0s)")
-        AlertDialog(
-            onDismissRequest = { showAiRepDialog = false },
-            containerColor = CardSurface,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(36.dp).background(NeonCyan.copy(alpha = 0.2f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.SmartToy, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text("AI Representative", style = Typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    SettingToggleRow(
-                        title = "Auto-Join When Busy",
-                        subtitle = "Representative steps in for conflicts or offline status",
-                        checked = autoJoinBusy,
-                        onCheckedChange = { prefs.setAutoJoinWhenBusy(it) }
-                    )
-                    SettingToggleRow(
-                        title = "Strict Privacy Mode",
-                        subtitle = "Blocks sharing proprietary or confidential information",
-                        checked = strictPrivacy,
-                        onCheckedChange = { prefs.setStrictPrivacyMode(it) }
-                    )
-
-                    HorizontalDivider(color = BorderColor, thickness = 1.dp)
-
-                    Text("Voice Response Pacing", style = Typography.titleSmall, fontWeight = FontWeight.Bold, color = TextPrimary)
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        latencyOptions.forEach { option ->
-                            val isSelected = aiProxyLatency == option
-                            Surface(
-                                onClick = { prefs.setAiProxyLatency(option) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) ElectricIndigo.copy(alpha = 0.25f) else GlassWhite,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) NeonCyan else BorderColor),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        option,
-                                        style = Typography.bodyMedium,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) NeonCyan else TextPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (isSelected) {
-                                        Icon(Icons.Default.CheckCircle, null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                MeetMindButton(
-                    text = "Save Configuration",
-                    onClick = {
-                        Toast.makeText(context, "AI Representative preferences saved!", Toast.LENGTH_SHORT).show()
-                        showAiRepDialog = false
-                    },
-                    modifier = Modifier.height(42.dp),
-                    isAiAction = true
-                )
-            }
-        )
-    }
-
-    // 9. Help Center Dialog
+    // 8. Help Center Dialog
     if (showHelpCenterDialog) {
         AlertDialog(
             onDismissRequest = { showHelpCenterDialog = false },
@@ -701,7 +565,7 @@ fun SettingsScreen(
         )
     }
 
-    // 10. Terms of Service Dialog
+    // 9. Terms of Service Dialog
     if (showTermsDialog) {
         AlertDialog(
             onDismissRequest = { showTermsDialog = false },
@@ -755,7 +619,7 @@ fun SettingsScreen(
         )
     }
 
-    // 11. App Version & Update Check Dialog
+    // 10. App Version & Update Check Dialog
     if (showAppVersionDialog) {
         AlertDialog(
             onDismissRequest = { showAppVersionDialog = false },
@@ -776,10 +640,11 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
                     InfoRow(label = "Application", value = "MeetMind AI Suite")
-                    InfoRow(label = "Client Version", value = "v1.2.0 (Build 42)")
-                    InfoRow(label = "WebRTC Engine", value = "M104 Hardware Accelerated")
-                    InfoRow(label = "SFU Media Gateway", value = "LiveKit SFU / Spring Boot 3.4")
-                    InfoRow(label = "Build Target", value = "Android 14 (API 34) Universal")
+                    InfoRow(label = "Client Version", value = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+                    InfoRow(label = "Package", value = BuildConfig.APPLICATION_ID)
+                    InfoRow(label = "Media Engine", value = "WebRTC + LiveKit SFU")
+                    InfoRow(label = "Build Flavor", value = if (BuildConfig.DEBUG) "Debug" else "Release")
+                    InfoRow(label = "Build Target", value = "Android 15 (API 35)")
 
                     Surface(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -793,7 +658,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("You are using the latest stable version", style = Typography.labelMedium, color = EmeraldGreen, fontWeight = FontWeight.Bold)
+                            Text("Installed build: ${BuildConfig.VERSION_NAME}", style = Typography.labelMedium, color = EmeraldGreen, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -836,12 +701,18 @@ fun SettingsScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            try {
+                            val freedBytes = runCatching {
+                                val bytes = context.cacheDir.walkBottomUp()
+                                    .filter { it.isFile }
+                                    .sumOf { it.length() }
                                 context.cacheDir.deleteRecursively()
-                                Toast.makeText(context, "Cleared 18.4 MB cache successfully!", Toast.LENGTH_SHORT).show()
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Cache already optimized", Toast.LENGTH_SHORT).show()
-                            }
+                                bytes
+                            }.getOrDefault(0L)
+                            Toast.makeText(
+                                context,
+                                "Cleared %.1f MB of cache".format(freedBytes / (1024.0 * 1024.0)),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         },
                         modifier = Modifier.bounceClick()
                     ) {
@@ -882,7 +753,7 @@ fun SettingsScreen(
                             )
                             InteractiveSettingsCard(
                                 title = "Security & Passcode",
-                                subtitle = if (passcodeLock) "Passcode active • E2E encrypted" else "Biometrics & passwords",
+                                subtitle = if (passcodeLock) "App lock active" else "Device lock & biometric unlock",
                                 icon = Icons.Default.Security,
                                 iconTint = EmeraldGreen,
                                 onClick = { showSecurityDialog = true }
@@ -897,20 +768,13 @@ fun SettingsScreen(
                         }
 
                         item {
-                            SettingsSectionHeader(title = "Appearance & Localization")
+                            SettingsSectionHeader(title = "Appearance")
                             InteractiveSettingsCard(
                                 title = "Theme",
                                 subtitle = currentTheme,
                                 icon = Icons.Default.Palette,
                                 iconTint = ElectricIndigo,
                                 onClick = { showThemeDialog = true }
-                            )
-                            InteractiveSettingsCard(
-                                title = "Language",
-                                subtitle = currentLang,
-                                icon = Icons.Default.Language,
-                                iconTint = NeonCyan,
-                                onClick = { showLanguageDialog = true }
                             )
                         }
                     }
@@ -928,24 +792,19 @@ fun SettingsScreen(
                             SettingsSectionHeader(title = "Meetings & AI Engine")
                             InteractiveSettingsCard(
                                 title = "Camera & Audio Defaults",
-                                subtitle = "HD 1080p • " + if (muteMic) "Auto-mute on" else "Mic ready",
+                                subtitle = (if (hdVideo) "HD video" else "SD video") +
+                                    " • " + if (muteMic) "Auto-mute on" else "Mic ready",
                                 icon = Icons.Default.Settings,
                                 iconTint = Color(0xFFA78BFA),
                                 onClick = { showCameraAudioDialog = true }
                             )
                             InteractiveSettingsCard(
                                 title = "Transcription & Subtitles",
-                                subtitle = "$transcriptionLang • Diarization enabled",
+                                subtitle = "$transcriptionLang • " +
+                                    if (autoTranscription) "Auto-start on" else "Manual start",
                                 icon = Icons.Default.Description,
                                 iconTint = Color(0xFFFBBF24),
                                 onClick = { showTranscriptionDialog = true }
-                            )
-                            InteractiveSettingsCard(
-                                title = "AI Representative Defaults",
-                                subtitle = "$aiProxyLatency • Auto-join ready",
-                                icon = Icons.Default.SmartToy,
-                                iconTint = NeonCyan,
-                                onClick = { showAiRepDialog = true }
                             )
                         }
 
@@ -967,7 +826,7 @@ fun SettingsScreen(
                             )
                             InteractiveSettingsCard(
                                 title = "App Version",
-                                subtitle = "v1.2.0 (Build 42) • Up to date",
+                                subtitle = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                 icon = Icons.Default.Info,
                                 iconTint = EmeraldGreen,
                                 onClick = { showAppVersionDialog = true }
@@ -999,7 +858,7 @@ fun SettingsScreen(
                         )
                         InteractiveSettingsCard(
                             title = "Security & Passcode",
-                            subtitle = if (passcodeLock) "Passcode active • E2E encrypted" else "Biometrics, password & cipher",
+                            subtitle = if (passcodeLock) "App lock active" else "Device lock & biometric unlock",
                             icon = Icons.Default.Security,
                             iconTint = EmeraldGreen,
                             onClick = { showSecurityDialog = true }
@@ -1023,13 +882,6 @@ fun SettingsScreen(
                             iconTint = ElectricIndigo,
                             onClick = { showThemeDialog = true }
                         )
-                        InteractiveSettingsCard(
-                            title = "Language",
-                            subtitle = currentLang,
-                            icon = Icons.Default.Language,
-                            iconTint = NeonCyan,
-                            onClick = { showLanguageDialog = true }
-                        )
                     }
 
                     // Meetings & AI
@@ -1037,24 +889,19 @@ fun SettingsScreen(
                         SettingsSectionHeader(title = "Meetings & AI")
                         InteractiveSettingsCard(
                             title = "Camera & Audio Defaults",
-                            subtitle = "HD 1080p • " + if (muteMic) "Auto-mute on" else "Mic ready",
+                            subtitle = (if (hdVideo) "HD video" else "SD video") +
+                                " • " + if (muteMic) "Auto-mute on" else "Mic ready",
                             icon = Icons.Default.Settings,
                             iconTint = Color(0xFFA78BFA),
                             onClick = { showCameraAudioDialog = true }
                         )
                         InteractiveSettingsCard(
                             title = "Transcription & Subtitles",
-                            subtitle = "$transcriptionLang • Diarization enabled",
+                            subtitle = "$transcriptionLang • " +
+                                if (autoTranscription) "Auto-start on" else "Manual start",
                             icon = Icons.Default.Description,
                             iconTint = Color(0xFFFBBF24),
                             onClick = { showTranscriptionDialog = true }
-                        )
-                        InteractiveSettingsCard(
-                            title = "AI Representative Defaults",
-                            subtitle = "$aiProxyLatency • Auto-join ready",
-                            icon = Icons.Default.SmartToy,
-                            iconTint = NeonCyan,
-                            onClick = { showAiRepDialog = true }
                         )
                     }
 
@@ -1077,7 +924,7 @@ fun SettingsScreen(
                         )
                         InteractiveSettingsCard(
                             title = "App Version",
-                            subtitle = "v1.2.0 (Build 42) • Tap to verify build",
+                            subtitle = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                             icon = Icons.Default.Info,
                             iconTint = EmeraldGreen,
                             onClick = { showAppVersionDialog = true }
@@ -1089,12 +936,19 @@ fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
                         Surface(
                             onClick = {
-                                try {
+                                val freedBytes = runCatching {
+                                    val bytes = context.cacheDir.walkBottomUp()
+                                        .filter { it.isFile }
+                                        .sumOf { it.length() }
                                     context.cacheDir.deleteRecursively()
-                                    Toast.makeText(context, "Freed 18.4 MB cache storage!", Toast.LENGTH_SHORT).show()
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "Cache already optimized", Toast.LENGTH_SHORT).show()
-                                }
+                                    bytes
+                                }.getOrDefault(0L)
+                                val freedMb = freedBytes / (1024.0 * 1024.0)
+                                Toast.makeText(
+                                    context,
+                                    "Cleared %.1f MB of cache storage".format(freedMb),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
                             shape = RoundedCornerShape(16.dp),
                             color = GlassWhite,

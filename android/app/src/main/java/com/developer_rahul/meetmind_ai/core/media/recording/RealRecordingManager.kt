@@ -215,6 +215,8 @@ class RealRecordingManager(
             recorder.setVideoSize(width, height)
             recorder.setVideoFrameRate(30)
             recorder.setVideoEncodingBitRate(3 * 1024 * 1024)
+            recorder.setAudioEncodingBitRate(128000)
+            recorder.setAudioSamplingRate(44100)
             recorder.setOutputFile(file.absolutePath)
             recorder.prepare()
             return recorder

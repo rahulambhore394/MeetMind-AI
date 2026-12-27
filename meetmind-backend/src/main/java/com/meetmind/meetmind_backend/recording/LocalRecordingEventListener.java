@@ -69,6 +69,12 @@ public class LocalRecordingEventListener {
     @EventListener
     public void onTranscriptionCompleted(SpringTranscriptionCompletedEvent event) {
         if (!kafkaEnabled) {
+            // This event is published for failures too. Generating intelligence for a transcript with
+            // no text would only produce an empty summary and waste an AI call.
+            if (!event.isSuccess()) {
+                log.warn("Kafka disabled. In-process pipeline: skipping intelligence generation for transcript {} because transcription failed", event.getTranscriptId());
+                return;
+            }
             log.info("Kafka disabled. In-process pipeline: generating intelligence for transcript {}", event.getTranscriptId());
             CompletableFuture.runAsync(() -> {
                 try {

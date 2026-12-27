@@ -1,4 +1,10 @@
+@file:OptIn(io.livekit.android.annotations.Beta::class)
 package com.developer_rahul.meetmind_ai.feature.notifications.presentation
+
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.BarVisualizer
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -138,7 +144,9 @@ fun NotificationsScreen(
                     }
                 },
                 actions = {
-                    // Send Test Alert Trigger
+                    // Test-alert trigger is a debug affordance only; it must never ship
+                    // in a release build.
+                    if (com.developer_rahul.meetmind_ai.BuildConfig.DEBUG) {
                     Box {
                         IconButton(
                             onClick = { showTestMenu = true },
@@ -177,6 +185,7 @@ fun NotificationsScreen(
                                 }
                             )
                         }
+                    }
                     }
 
                     // Mark all read button
@@ -519,6 +528,75 @@ private fun NotificationCard(
                         overflow = TextOverflow.Ellipsis,
                         lineHeight = 18.sp
                     )
+
+                    // Live Audio / AI Voice Stream Indicator
+                    if (notification.type == "MEETING_STARTED") {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(EmeraldGreen.copy(alpha = 0.08f))
+                                .border(1.dp, EmeraldGreen.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(EmeraldGreen)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Audio Live",
+                                    style = Typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = EmeraldGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            BarVisualizer(
+                                amplitudes = floatArrayOf(0.35f, 0.75f, 0.5f, 0.9f, 0.65f, 0.4f, 0.8f, 0.3f),
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(14.dp),
+                                brush = Brush.horizontalGradient(listOf(EmeraldGreen, NeonCyan)),
+                                barWidth = 2.dp,
+                                minHeight = 3f,
+                                maxHeight = 14f
+                            )
+                        }
+                    } else if (notification.type in listOf("REPRESENTATIVE_ACTIVE", "REPRESENTATIVE_REPORT_READY", "AI_SUMMARY_READY")) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ElectricIndigo.copy(alpha = 0.08f))
+                                .border(1.dp, ElectricIndigo.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "AI Voice Agent",
+                                style = Typography.labelSmall.copy(fontSize = 10.sp),
+                                color = NeonCyan,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            VoiceAssistantBarVisualizer(
+                                agentState = AgentState.LISTENING,
+                                audioTrackRef = null,
+                                modifier = Modifier
+                                    .width(50.dp)
+                                    .height(14.dp),
+                                barCount = 7,
+                                brush = Brush.horizontalGradient(listOf(NeonCyan, ElectricIndigo))
+                            )
+                        }
+                    }
 
                     // Action Button on Card
                     if (notification.relatedMeetingId != null) {

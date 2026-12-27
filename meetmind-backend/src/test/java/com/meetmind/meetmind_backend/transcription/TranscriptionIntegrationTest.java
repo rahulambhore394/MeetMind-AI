@@ -110,6 +110,11 @@ public class TranscriptionIntegrationTest {
     @Autowired private TranscriptionService transcriptionService;
     @Autowired private JwtService jwtService;
 
+    /** Audio has to live where the storage backend owns it: an arbitrary temp path is not a
+     *  recording reference and is refused on purpose. */
+    @org.springframework.beans.factory.annotation.Value("${recording.storage-dir:uploads/recordings}")
+    private String recordingStorageDir;
+
     // ── Test state ────────────────────────────────────────────────────────────
 
     private User host;
@@ -173,8 +178,10 @@ public class TranscriptionIntegrationTest {
         participantToken = jwtService.generateToken(participant.getId(), participant.getEmail());
         outsiderToken = jwtService.generateToken(outsider.getId(), outsider.getEmail());
 
-        // Create a non-empty temp file simulating an uploaded audio file
-        tempAudioFile = Files.createTempFile("test-audio-", ".wav");
+        // Create a non-empty file inside the storage root, simulating an uploaded audio file
+        Path storageRoot = Path.of(recordingStorageDir).toAbsolutePath().normalize();
+        Files.createDirectories(storageRoot);
+        tempAudioFile = storageRoot.resolve("test-audio-" + System.nanoTime() + ".wav");
         Files.write(tempAudioFile, new byte[]{0x52, 0x49, 0x46, 0x46, 0x00}); // 5 bytes, non-empty
     }
 
@@ -257,14 +264,18 @@ public class TranscriptionIntegrationTest {
     @Test
     @Order(4)
     void testTranscriptionService_MissingFile_ProducesFailedStatus() {
-        MeetingRecording recording = createCompletedRecording("/nonexistent/path/audio.wav");
+        // Inside the storage root, but never written: the recording reference is valid and the file
+        // is genuinely absent, which is the case this test is about.
+        String missing = Path.of(recordingStorageDir).toAbsolutePath().normalize()
+                .resolve("missing-audio-" + System.nanoTime() + ".wav").toString();
+        MeetingRecording recording = createCompletedRecording(missing);
 
         MeetingTranscript transcript = transcriptionService.transcribe(
-                recording.getId(), meeting.getId(), "/nonexistent/path/audio.wav", "en"
+                recording.getId(), meeting.getId(), missing, "en"
         );
 
         assertThat(transcript.getStatus()).isEqualTo(TranscriptionStatus.FAILED);
-        assertThat(transcript.getErrorMessage()).contains("not found on disk");
+        assertThat(transcript.getErrorMessage()).contains("does not exist");
     }
 
     @Test

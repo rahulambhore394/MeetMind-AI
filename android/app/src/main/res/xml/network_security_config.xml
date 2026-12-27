@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Release network policy.
+
+  Production traffic (API, STOMP signalling, LiveKit) must always use TLS.
+  Cleartext is denied for every domain: a release build that points at an
+  http:// endpoint will fail fast instead of silently sending bearer tokens
+  over an unencrypted connection.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

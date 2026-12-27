@@ -1,0 +1,155 @@
+# MeetMind AI — Production Stack (TLS + Hardened Secrets + S3 Recordings)
+#
+# Usage:
+#   cp .env.prod.example .env.prod   # fill in all required secrets & domains
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+#
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - livekit
+    environment:
+      MEETMIND_PUBLIC_HOST: ${MEETMIND_PUBLIC_HOST:?Set MEETMIND_PUBLIC_HOST (e.g. api.example.com)}
+      LIVEKIT_PUBLIC_HOST: ${LIVEKIT_PUBLIC_HOST:?Set LIVEKIT_PUBLIC_HOST (e.g. rtc.example.com)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  postgres:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-meetmind}
+      POSTGRES_USER: ${POSTGRES_USER:-meetmind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-meetmind} -d ${POSTGRES_DB:-meetmind}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT_INTERNAL:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT_INTERNAL://kafka:29092
+      KAFKA_LISTENERS: PLAINTEXT_INTERNAL://0.0.0.0:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}"
+    command:
+      - --bind=0.0.0.0
+      - --node-ip=${LIVEKIT_NODE_IP:?Set LIVEKIT_NODE_IP (server public IP)}
+    ports:
+      - "7881:7881"
+      - "7882:7882/udp"
+
+  coturn:
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    environment:
+      TURN_EXTERNAL_IP: ${LIVEKIT_NODE_IP:?Set LIVEKIT_NODE_IP (server public IP)}
+      TURN_USER: ${WEBRTC_TURN_USERNAME:?Set WEBRTC_TURN_USERNAME}
+      TURN_PASS: ${WEBRTC_TURN_CREDENTIAL:?Set WEBRTC_TURN_CREDENTIAL}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        exec turnserver --no-cli --lt-cred-mech --fingerprint --realm=meetmind \
+          --user="$$TURN_USER:$$TURN_PASS" \
+          --external-ip="$$TURN_EXTERNAL_IP" \
+          --min-port=49160 --max-port=49200
+    ports:
+      - "3478:3478"
+      - "3478:3478/udp"
+      - "5349:5349"
+      - "49160-49200:49160-49200/udp"
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+      livekit:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-meetmind}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-meetmind}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_REDIS_HOST: redis
+      SPRING_REDIS_PORT: 6379
+      SPRING_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      SPRING_KAFKA_ENABLED: "true"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (>=32 chars)}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS}
+      MEETMIND_PUBLIC_HOST: ${MEETMIND_PUBLIC_HOST}
+      MEETMIND_MEDIA_SECURE: "true"
+      LIVEKIT_URL: wss://${LIVEKIT_PUBLIC_HOST}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      WEBRTC_TURN_URL: ${WEBRTC_TURN_URL:-turns:${MEETMIND_PUBLIC_HOST}:5349?transport=tcp}
+      WEBRTC_TURN_USERNAME: ${WEBRTC_TURN_USERNAME}
+      WEBRTC_TURN_CREDENTIAL: ${WEBRTC_TURN_CREDENTIAL}
+      RECORDING_STORAGE_TYPE: ${RECORDING_STORAGE_TYPE:-s3}
+      RECORDING_S3_BUCKET: ${RECORDING_S3_BUCKET:?Set RECORDING_S3_BUCKET}
+      RECORDING_S3_REGION: ${RECORDING_S3_REGION:-us-east-1}
+      RECORDING_S3_ENDPOINT: ${RECORDING_S3_ENDPOINT:-}
+      RECORDING_S3_ACCESS_KEY: ${RECORDING_S3_ACCESS_KEY:?Set RECORDING_S3_ACCESS_KEY}
+      RECORDING_S3_SECRET_KEY: ${RECORDING_S3_SECRET_KEY:?Set RECORDING_S3_SECRET_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
+      MANAGEMENT_EXPOSURE: health,info
+      MANAGEMENT_TOKEN: ${MANAGEMENT_TOKEN:-}
+      MEETMIND_RETENTION_ENABLED: ${MEETMIND_RETENTION_ENABLED:-true}
+      MEETMIND_RETENTION_DAYS: ${MEETMIND_RETENTION_DAYS:-90}
+
+volumes:
+  postgres_prod_data:
+  caddy_data:
+  caddy_config:

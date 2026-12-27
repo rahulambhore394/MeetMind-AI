@@ -39,6 +39,8 @@ import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.Meeting
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingStatus
 import com.developer_rahul.meetmind_ai.feature.meetings.presentation.MeetingViewModel
 import com.developer_rahul.meetmind_ai.feature.notifications.presentation.NotificationViewModel
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -609,6 +611,7 @@ private fun SuperpowerPill(
     }
 }
 
+@OptIn(Beta::class)
 @Composable
 fun UpcomingMeetingHero(
     meeting: Meeting,
@@ -671,12 +674,24 @@ fun UpcomingMeetingHero(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(if (isLive) EmeraldGreen else ElectricIndigo, CircleShape)
-                                .pulse(color = if (isLive) EmeraldGreen else ElectricIndigo)
-                        )
+                        if (isLive) {
+                            // Pre-built LiveKit SDK BarVisualizer for live ongoing meeting
+                            BarVisualizer(
+                                amplitudes = floatArrayOf(0.4f, 0.9f, 0.6f, 0.85f),
+                                modifier = Modifier.width(18.dp).height(12.dp),
+                                barWidth = 2.dp,
+                                minHeight = 3f,
+                                maxHeight = 12f,
+                                brush = androidx.compose.ui.graphics.SolidColor(EmeraldGreen)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(ElectricIndigo, CircleShape)
+                                    .pulse(color = ElectricIndigo)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (isLive) "LIVE NOW 🟢" else "NEXT UP",
@@ -1097,6 +1112,7 @@ private fun FilterTabChip(
     }
 }
 
+@OptIn(Beta::class)
 @Composable
 fun MeetingScheduleItem(
     meeting: Meeting,
@@ -1224,7 +1240,19 @@ fun MeetingScheduleItem(
             Spacer(modifier = Modifier.width(8.dp))
 
             if (isLive) {
-                StatusChip(text = "LIVE 🟢", color = EmeraldGreen)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Pre-built LiveKit SDK BarVisualizer
+                    BarVisualizer(
+                        amplitudes = floatArrayOf(0.4f, 0.85f, 0.6f, 0.95f),
+                        modifier = Modifier.width(18.dp).height(12.dp),
+                        barWidth = 2.dp,
+                        minHeight = 3f,
+                        maxHeight = 12f,
+                        brush = androidx.compose.ui.graphics.SolidColor(EmeraldGreen)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    StatusChip(text = "LIVE 🟢", color = EmeraldGreen)
+                }
             } else if (isScheduled) {
                 StatusChip(text = "UPCOMING", color = ElectricIndigo)
             } else {

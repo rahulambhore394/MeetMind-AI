@@ -185,13 +185,24 @@ public class RedisIntegrationTest {
 
     @Test
     void testRedisUnavailable_FailsOpen() {
-        // Mock a StringRedisTemplate that throws exception
-        StringRedisTemplate badTemplate = mock(StringRedisTemplate.class);
-        when(badTemplate.opsForZSet()).thenThrow(new RuntimeException("Redis connection error"));
+        RateLimiterService failOpen = new RateLimiterService(unreachableRedis(), true);
 
-        RateLimiterService badLimiter = new RateLimiterService(badTemplate);
-        
         // Should fail-open and return true (allow request) on Redis failures
-        assertTrue(badLimiter.isAllowed("user-1", "chat", 5, 10));
+        assertTrue(failOpen.isAllowed("user-1", "chat", 5, 10));
+    }
+
+    @Test
+    void testRedisUnavailable_FailsClosed() {
+        RateLimiterService failClosed = new RateLimiterService(unreachableRedis(), false);
+
+        // The production setting: without Redis the limit must not silently disappear.
+        assertFalse(failClosed.isAllowed("user-1", "chat", 5, 10));
+    }
+
+    /** Every call throws, the way a template with no route to Redis behaves. */
+    private StringRedisTemplate unreachableRedis() {
+        return mock(StringRedisTemplate.class, invocation -> {
+            throw new RuntimeException("Redis connection error");
+        });
     }
 }

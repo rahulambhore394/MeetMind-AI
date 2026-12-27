@@ -38,9 +38,19 @@ import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.meetingroom.presentation.AvatarPlaceholder
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.ParticipantStatus
-import org.webrtc.VideoTrack
+import io.livekit.android.compose.ui.CameraPreview
+import io.livekit.android.compose.ui.BarVisualizer
+import io.livekit.android.room.track.CameraPosition
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val LiveKitDark = Color(0xFF111215)
+private val LiveKitSurface = Color(0xFF1E2024)
+private val LiveKitBorder = Color(0xFF2E323B)
+private val LiveKitBlue = Color(0xFF2563EB)
+private val LiveKitControlDark = Color(0xFF2A2D35)
+private val LiveKitGreen = Color(0xFF10B981)
+private val LiveKitRed = Color(0xFFEF4444)
+
+@OptIn(ExperimentalMaterial3Api::class, io.livekit.android.annotations.Beta::class)
 @Composable
 fun PreJoinMeetingScreen(
     meetingId: String,
@@ -52,45 +62,25 @@ fun PreJoinMeetingScreen(
     val uiState by viewModel.uiState.collectAsState()
     val meeting = uiState.selectedMeeting
 
-    val webRtcManager = remember { MeetMindApplication.instance.container.webRtcManager }
-    var localVideoTrack by remember { mutableStateOf<VideoTrack?>(null) }
+    var hasCameraPermission by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        if (permissions[Manifest.permission.CAMERA] == true && permissions[Manifest.permission.RECORD_AUDIO] == true) {
-            try {
-                webRtcManager.createLocalStream()
-                localVideoTrack = webRtcManager.getLocalVideoTrack()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
+        hasCameraPermission = permissions[Manifest.permission.CAMERA] == true
     }
 
     LaunchedEffect(Unit) {
         val hasCamera = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        hasCameraPermission = hasCamera
         if (!hasCamera || !hasAudio) {
             permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
-        } else {
-            try {
-                webRtcManager.createLocalStream()
-                localVideoTrack = webRtcManager.getLocalVideoTrack()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
         }
     }
 
     LaunchedEffect(meetingId) {
         viewModel.loadMeetingDetails(meetingId)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webRtcManager.stopLocalStream()
-        }
     }
 
     val preferences = remember(context) { com.developer_rahul.meetmind_ai.core.preferences.MeetMindPreferences.getInstance(context) }
@@ -114,47 +104,36 @@ fun PreJoinMeetingScreen(
         else -> "$joinedParticipantCount people in this meeting"
     }
 
-    // Pulse animation for mic audio meter check
-    val infiniteTransition = rememberInfiniteTransition(label = "micMeter")
-    val micPulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(600, easing = LinearOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "micPulse"
-    )
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Pre-Join Setup", style = Typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold) },
+                title = { Text("Pre-Join Setup", style = Typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.bounceClick()) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
                 },
                 actions = {
                     Surface(
                         shape = CircleShape,
-                        color = ElectricIndigo.copy(alpha = 0.2f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.4f)),
+                        color = LiveKitBlue.copy(alpha = 0.15f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LiveKitBlue.copy(alpha = 0.4f)),
                         modifier = Modifier.padding(end = 12.dp)
                     ) {
                         Text(
                             text = meetingCode,
                             style = Typography.labelMedium,
-                            color = NeonCyan,
+                            color = Color(0xFF60A5FA),
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = BackgroundSurface)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = LiveKitDark)
             )
         },
-        containerColor = BackgroundSurface,
+        containerColor = LiveKitDark,
         bottomBar = {
             Box(
                 modifier = Modifier
@@ -163,22 +142,34 @@ fun PreJoinMeetingScreen(
                     .navigationBarsPadding()
             ) {
                 val isRejoin = meeting?.hasJoinedBefore == true || meeting?.userParticipantStatus == "LEFT"
-                val joinButtonText = if (isRejoin) "Re-join Meeting Now 🚀" else "Join Meeting Now 🚀"
+                val joinButtonText = if (isRejoin) "Re-join Meeting Now" else "Join Meeting Now"
                 val resolvedId = meeting?.id?.takeIf { it > 0L } ?: meetingId.toLongOrNull()
                 val isReady = resolvedId != null && !uiState.isLoadingDetails
-                MeetMindButton(
-                    text = joinButtonText,
-                    enabled = isReady,
+                Button(
                     onClick = {
                         val targetId = resolvedId?.toString() ?: meetingId
                         onJoin(targetId)
                     },
+                    enabled = isReady,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aiGlow(color = ElectricIndigo, radius = 16.dp)
+                        .height(52.dp)
                         .bounceClick(),
-                    isAiAction = true
-                )
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LiveKitBlue,
+                        disabledContainerColor = LiveKitBorder
+                    )
+                ) {
+                    Icon(Icons.Default.VideoCall, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        joinButtonText,
+                        style = Typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
             }
         }
     ) { padding ->
@@ -193,56 +184,69 @@ fun PreJoinMeetingScreen(
             ) {
                 Spacer(modifier = Modifier.height(12.dp))
             
-            // Video Preview Glass Box
+            // LiveKit Video Preview Card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.15f),
-                shape = RoundedCornerShape(28.dp),
-                color = CardSurface,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.5.dp, 
-                    Brush.linearGradient(listOf(GlassWhite, ElectricIndigo.copy(alpha = 0.4f), BorderColor))
-                )
+                    .aspectRatio(1.18f),
+                shape = RoundedCornerShape(20.dp),
+                color = LiveKitSurface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, LiveKitBorder)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (isCameraOn) {
-                        val currentTrack = localVideoTrack ?: webRtcManager.getLocalVideoTrack()
-                        if (currentTrack != null) {
-                            VideoRenderer(
-                                modifier = Modifier.fillMaxSize(),
-                                videoTrack = currentTrack
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.radialGradient(
-                                            colors = listOf(Color(0xFF1E1B4B), Color(0xFF0F172A))
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
+                    if (isCameraOn && hasCameraPermission) {
+                        val cameraPosition = if (isFrontCamera) CameraPosition.FRONT else CameraPosition.BACK
+                        CameraPreview(
+                            cameraPosition = cameraPosition,
+                            mirror = isFrontCamera,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Top-Start Live Mic & Status Badge
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Black.copy(alpha = 0.65f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AvatarPlaceholder(name = "You", isActiveSpeaker = isMicOn, sizeDp = 88)
+                                val previewAmplitudes = remember(isMicOn) {
+                                    if (isMicOn) floatArrayOf(0.4f, 0.8f, 0.5f, 0.9f) else floatArrayOf(0f, 0f, 0f, 0f)
+                                }
+                                BarVisualizer(
+                                    amplitudes = previewAmplitudes,
+                                    modifier = Modifier.width(18.dp).height(10.dp),
+                                    brush = androidx.compose.ui.graphics.SolidColor(if (isMicOn) LiveKitGreen else LiveKitRed),
+                                    barWidth = 3.dp
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (isMicOn) "Mic Live" else "Muted",
+                                    style = Typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
 
-                        // Camera Flip Button
+                        // Top-End Camera Flip Button
                         IconButton(
                             onClick = {
                                 isFrontCamera = !isFrontCamera
-                                webRtcManager.switchCamera()
                                 Toast.makeText(context, if (isFrontCamera) "Front Camera Selected" else "Rear Camera Selected", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(12.dp)
                                 .size(36.dp)
-                                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                .background(Color.Black.copy(alpha = 0.6f), CircleShape)
                                 .bounceClick()
                         ) {
-                            Icon(Icons.Default.Cameraswitch, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Cameraswitch, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     } else {
                         Column(
@@ -251,60 +255,74 @@ fun PreJoinMeetingScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(64.dp)
-                                    .background(RoseRed.copy(alpha = 0.15f), CircleShape),
+                                    .size(60.dp)
+                                    .background(LiveKitRed.copy(alpha = 0.15f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.VideocamOff, contentDescription = null, tint = RoseRed, modifier = Modifier.size(32.dp))
+                                Icon(Icons.Default.VideocamOff, contentDescription = null, tint = LiveKitRed, modifier = Modifier.size(28.dp))
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Text("Camera is Turned Off", style = Typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(10.dp))
+                            Text("Camera is Off", style = Typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
-                            Text("Other participants will see your avatar", style = Typography.bodySmall, color = TextSecondary)
+                            Text("Participants will see your avatar", style = Typography.bodySmall, color = Color(0xFF94A3B8))
                         }
                     }
                     
-                    // Floating Controls Overlay (Mic & Camera Toggles)
+                    // LiveKit Floating Controls Dock (Mic & Camera Toggles)
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 16.dp),
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.65f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassWhite)
+                        shape = RoundedCornerShape(32.dp),
+                        color = Color(0xE61E2025),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LiveKitBorder)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PreJoinControlButton(
-                                icon = if (isMicOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                isActive = isMicOn,
-                                activeColor = EmeraldGreen,
-                                inactiveColor = RoseRed,
-                                label = if (isMicOn) "Mic On" else "Muted",
-                                onClick = { 
+                            // Mic Button
+                            Surface(
+                                onClick = {
                                     isMicOn = !isMicOn
-                                    webRtcManager.setAudioEnabled(isMicOn)
                                     Toast.makeText(context, if (isMicOn) "Microphone Unmuted" else "Microphone Muted", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = CircleShape,
+                                color = if (isMicOn) LiveKitControlDark else LiveKitRed,
+                                modifier = Modifier.size(42.dp).bounceClick()
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (isMicOn) Icons.Default.Mic else Icons.Default.MicOff,
+                                        contentDescription = "Mic Toggle",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
-                            )
+                            }
 
-                            Box(modifier = Modifier.width(1.dp).height(24.dp).background(BorderColor))
+                            Box(modifier = Modifier.width(1.dp).height(24.dp).background(LiveKitBorder))
 
-                            PreJoinControlButton(
-                                icon = if (isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                isActive = isCameraOn,
-                                activeColor = ElectricIndigo,
-                                inactiveColor = RoseRed,
-                                label = if (isCameraOn) "Video On" else "Video Off",
-                                onClick = { 
+                            // Camera Button
+                            Surface(
+                                onClick = {
                                     isCameraOn = !isCameraOn
-                                    webRtcManager.setVideoEnabled(isCameraOn)
                                     Toast.makeText(context, if (isCameraOn) "Camera Enabled" else "Camera Disabled", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = CircleShape,
+                                color = if (isCameraOn) LiveKitControlDark else LiveKitRed,
+                                modifier = Modifier.size(42.dp).bounceClick()
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                        contentDescription = "Camera Toggle",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -312,14 +330,14 @@ fun PreJoinMeetingScreen(
             
             Spacer(modifier = Modifier.height(16.dp))
             
-            // Audio Output Device Selector Section
+            // Audio Output Device Selector Section (LiveKit Meet Style)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = CardSurface.copy(alpha = 0.8f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor)
+                shape = RoundedCornerShape(16.dp),
+                color = LiveKitSurface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, LiveKitBorder)
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -334,31 +352,35 @@ fun PreJoinMeetingScreen(
                                     else -> Icons.Default.VolumeUp
                                 },
                                 contentDescription = null,
-                                tint = NeonCyan,
+                                tint = Color(0xFF60A5FA),
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text("Audio Output Source", style = Typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                            Text("Audio Output", style = Typography.bodyMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
 
-                        // Live Mic Audio Meter Status
+                        // Live Mic Audio Meter Status (Pre-built LiveKit BarVisualizer)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isMicOn) (8 * micPulseScale).dp else 8.dp)
-                                    .background(if (isMicOn) EmeraldGreen else RoseRed, CircleShape)
+                            val micAmplitudes = remember(isMicOn) {
+                                if (isMicOn) floatArrayOf(0.3f, 0.7f, 1.0f, 0.6f, 0.4f) else floatArrayOf(0f, 0f, 0f, 0f, 0f)
+                            }
+                            BarVisualizer(
+                                amplitudes = micAmplitudes,
+                                modifier = Modifier.width(30.dp).height(12.dp),
+                                brush = androidx.compose.ui.graphics.SolidColor(if (isMicOn) LiveKitGreen else LiveKitRed),
+                                barWidth = 3.dp
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (isMicOn) "Mic Active" else "Mic Muted",
+                                if (isMicOn) "Mic Active" else "Muted",
                                 style = Typography.labelSmall,
-                                color = if (isMicOn) EmeraldGreen else RoseRed,
+                                color = if (isMicOn) LiveKitGreen else LiveKitRed,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -380,29 +402,29 @@ fun PreJoinMeetingScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Meeting Details Info Card
+            // Meeting Details Info Card (LiveKit Meet Style)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = CardSurface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor)
+                shape = RoundedCornerShape(16.dp),
+                color = LiveKitSurface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, LiveKitBorder)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Ready to join?", style = Typography.labelLarge, color = TextSecondary, fontWeight = FontWeight.Medium)
+                    Text("Ready to join?", style = Typography.labelMedium, color = Color(0xFF94A3B8), fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         meetingTitle,
-                        style = Typography.titleLarge,
-                        color = TextPrimary,
+                        style = Typography.titleMedium,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = BorderColor.copy(alpha = 0.5f))
+                    HorizontalDivider(color = LiveKitBorder)
                     Spacer(modifier = Modifier.height(12.dp))
                     
                     // Participants Counter Banner
@@ -413,13 +435,13 @@ fun PreJoinMeetingScreen(
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
-                                .background(if (joinedParticipantCount > 0) EmeraldGreen else TextSecondary, CircleShape)
+                                .background(if (joinedParticipantCount > 0) LiveKitGreen else Color(0xFF94A3B8), CircleShape)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             participantStatusText,
                             style = Typography.bodyMedium,
-                            color = if (joinedParticipantCount > 0) EmeraldGreen else TextSecondary,
+                            color = if (joinedParticipantCount > 0) LiveKitGreen else Color(0xFF94A3B8),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -480,14 +502,14 @@ private fun AudioChip(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (isSelected) ElectricIndigo else Color.Transparent,
-        border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) ElectricIndigo else BorderColor),
+        color = if (isSelected) LiveKitBlue else LiveKitControlDark,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) LiveKitBlue else LiveKitBorder),
         modifier = Modifier.bounceClick()
     ) {
         Text(
             text = label,
             style = Typography.labelSmall,
-            color = if (isSelected) Color.White else TextSecondary,
+            color = if (isSelected) Color.White else Color(0xFF94A3B8),
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )

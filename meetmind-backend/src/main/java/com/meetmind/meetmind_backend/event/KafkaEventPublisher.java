@@ -26,6 +26,7 @@ public class KafkaEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaEventPublisher.class);
     private final org.springframework.beans.factory.ObjectProvider<KafkaTemplate<Object, Object>> kafkaTemplateProvider;
+    private final boolean kafkaEnabled;
 
     private void addCorrelationId(Map<String, Object> metadata) {
         String requestId = MDC.get("requestId");
@@ -34,11 +35,18 @@ public class KafkaEventPublisher {
         }
     }
 
-    public KafkaEventPublisher(org.springframework.beans.factory.ObjectProvider<KafkaTemplate<Object, Object>> kafkaTemplateProvider) {
+    public KafkaEventPublisher(
+            org.springframework.beans.factory.ObjectProvider<KafkaTemplate<Object, Object>> kafkaTemplateProvider,
+            @org.springframework.beans.factory.annotation.Value("${spring.kafka.enabled:true}") boolean kafkaEnabled) {
         this.kafkaTemplateProvider = kafkaTemplateProvider;
+        this.kafkaEnabled = kafkaEnabled;
     }
 
     private void sendEvent(String topic, String key, MeetMindEvent kafkaEvent) {
+        if (!kafkaEnabled) {
+            log.debug("Kafka is disabled; skipping event publish to topic {}", topic);
+            return;
+        }
         KafkaTemplate<Object, Object> template = kafkaTemplateProvider.getIfAvailable();
         if (template != null) {
             java.util.concurrent.CompletableFuture.runAsync(() -> {
@@ -55,33 +63,32 @@ public class KafkaEventPublisher {
 
     @PostConstruct
     public void init() {
-        System.out.println("DIAGNOSTIC: KafkaEventPublisher bean has been successfully created!");
-        log.info("KafkaEventPublisher bean initialized.");
+        log.info("KafkaEventPublisher bean initialized (kafkaEnabled={}).", kafkaEnabled);
     }
 
     private void runAfterCommit(Runnable runnable) {
+        if (!kafkaEnabled) {
+            // Nothing to publish: do not register transaction work or log per-event noise.
+            return;
+        }
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    log.info("Transaction committed. Executing Kafka publishing task.");
-                    System.out.println("KAFKA PUBLISHER: Transaction committed. Executing task.");
+                    log.debug("Transaction committed. Executing Kafka publishing task.");
                     runnable.run();
                 }
             });
         } else {
-            log.info("No active transaction found. Executing Kafka publishing task immediately.");
-            System.out.println("KAFKA PUBLISHER: No active transaction. Executing immediately.");
+            log.debug("No active transaction found. Executing Kafka publishing task immediately.");
             runnable.run();
         }
     }
 
     @EventListener
     public void handleMeetingStarted(SpringMeetingStartedEvent event) {
-        System.out.println("KAFKA PUBLISHER: RECEIVED handleMeetingStarted event for " + event.getMeetingId());
         runAfterCommit(() -> {
             log.info("Publishing MEETING_STARTED to Kafka for meeting {}", event.getMeetingId());
-            System.out.println("KAFKA PUBLISHER: SENDING MEETING_STARTED for " + event.getMeetingId());
 
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("title", event.getTitle());
@@ -126,10 +133,8 @@ public class KafkaEventPublisher {
 
     @EventListener
     public void handleMeetingEnded(SpringMeetingEndedEvent event) {
-        System.out.println("KAFKA PUBLISHER: RECEIVED handleMeetingEnded event for " + event.getMeetingId());
         runAfterCommit(() -> {
             log.info("Publishing MEETING_ENDED to Kafka for meeting {}", event.getMeetingId());
-            System.out.println("KAFKA PUBLISHER: SENDING MEETING_ENDED for " + event.getMeetingId());
 
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("hostName", event.getHostName());
@@ -151,10 +156,8 @@ public class KafkaEventPublisher {
 
     @EventListener
     public void handleParticipantJoined(SpringParticipantJoinedEvent event) {
-        System.out.println("KAFKA PUBLISHER: RECEIVED handleParticipantJoined event for " + event.getUserId());
         runAfterCommit(() -> {
             log.info("Publishing PARTICIPANT_JOINED to Kafka for user {} in meeting {}", event.getUserId(), event.getMeetingId());
-            System.out.println("KAFKA PUBLISHER: SENDING PARTICIPANT_JOINED for " + event.getUserId());
 
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("userName", event.getUserName());
@@ -176,10 +179,8 @@ public class KafkaEventPublisher {
 
     @EventListener
     public void handleParticipantLeft(SpringParticipantLeftEvent event) {
-        System.out.println("KAFKA PUBLISHER: RECEIVED handleParticipantLeft event for " + event.getUserId());
         runAfterCommit(() -> {
             log.info("Publishing PARTICIPANT_LEFT to Kafka for user {} in meeting {}", event.getUserId(), event.getMeetingId());
-            System.out.println("KAFKA PUBLISHER: SENDING PARTICIPANT_LEFT for " + event.getUserId());
 
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("userName", event.getUserName());
@@ -201,10 +202,8 @@ public class KafkaEventPublisher {
 
     @EventListener
     public void handleChatMessageSent(SpringChatMessageSentEvent event) {
-        System.out.println("KAFKA PUBLISHER: RECEIVED handleChatMessageSent event for " + event.getMessageId());
         runAfterCommit(() -> {
             log.info("Publishing CHAT_MESSAGE_SENT to Kafka for message {} in meeting {}", event.getMessageId(), event.getMeetingId());
-            System.out.println("KAFKA PUBLISHER: SENDING CHAT_MESSAGE_SENT for " + event.getMessageId());
 
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("messageId", event.getMessageId());

@@ -50,6 +50,12 @@ public class MeetingIntelligenceService {
     private final ObjectMapper objectMapper;
     private final com.meetmind.meetmind_backend.ai.GeminiService geminiService;
 
+    /**
+     * Used for the short write blocks (result persistence, FAILED downgrade). The provider call
+     * itself runs outside any transaction, so it can take minutes without pinning a connection.
+     */
+    private final org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.messaging.simp.SimpMessagingTemplate messagingTemplate;
 
@@ -70,6 +76,25 @@ public class MeetingIntelligenceService {
         return "Participant " + senderId;
     }
 
+    /**
+     * Converts an absolute timestamp into an offset (ms) from the meeting start.
+     * Chapter/subtitle timelines are elapsed-time based, so an epoch value leaking
+     * into {@code startMs} produces ranges like "29910445:49".
+     */
+    private long relativeOffsetMs(Meeting meeting, Long absoluteTs, int index) {
+        if (absoluteTs != null && absoluteTs > 0 && meeting != null && meeting.getStartedAt() != null) {
+            long baseMs = meeting.getStartedAt()
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli();
+            long offset = absoluteTs - baseMs;
+            if (offset >= 0 && offset < 24L * 60L * 60L * 1000L) {
+                return offset;
+            }
+        }
+        return Math.max(0L, (long) index * 1000L);
+    }
+
     public MeetingIntelligenceService(
             MeetingIntelligenceProvider provider,
             MeetingSummaryRepository summaryRepository,
@@ -82,7 +107,8 @@ public class MeetingIntelligenceService {
             RepresentativeReportRepository representativeReportRepository,
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper,
-            com.meetmind.meetmind_backend.ai.GeminiService geminiService
+            com.meetmind.meetmind_backend.ai.GeminiService geminiService,
+            org.springframework.transaction.PlatformTransactionManager transactionManager
     ) {
         this.provider = provider;
         this.summaryRepository = summaryRepository;
@@ -96,17 +122,56 @@ public class MeetingIntelligenceService {
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
         this.geminiService = geminiService;
+        this.transactionTemplate = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
 
-    @Transactional
+    /**
+     * Newest summary row for a meeting. Legacy data can hold two rows per meeting (one keyed by
+     * transcript, one by meeting), and a single-result query on such a meeting throws
+     * IncorrectResultSizeDataAccessException — every read then failed with HTTP 400.
+     */
+    private Optional<MeetingSummary> findLatestSummary(Long meetingId) {
+        return summaryRepository.findFirstByMeetingIdOrderByIdDesc(meetingId);
+    }
+
+    private boolean isPlaceholderSummary(MeetingSummary summary) {
+        if (summary == null || summary.getSummary() == null) {
+            return true;
+        }
+        String text = summary.getSummary();
+        return text.contains("actively listening")
+                || text.contains("will populate")
+                || text.contains("records will populate");
+    }
+
+    /**
+     * Generates and persists intelligence for a transcript.
+     *
+     * <p>Deliberately NOT wrapped in one transaction: the provider call is a remote AI request that
+     * can run for minutes. Holding a transaction across it kept the PROCESSING status invisible to
+     * clients, and — worse — the FAILED write in the catch block was rolled back by the rethrow,
+     * leaving the summary stuck at PROCESSING with no way to recover. Database writes now commit in
+     * their own short transactions.
+     */
     public MeetingSummary generateIntelligence(Long transcriptId) throws IntelligenceException {
         MeetingTranscript transcript = transcriptRepository.findById(transcriptId)
                 .orElseThrow(() -> new IllegalArgumentException("Transcript not found: " + transcriptId));
 
         if (transcript.getStatus() != TranscriptionStatus.COMPLETED) {
-            log.info("MeetingIntelligenceService: Finalizing transcript {} from status {} to COMPLETED", transcriptId, transcript.getStatus());
-            transcript.setStatus(TranscriptionStatus.COMPLETED);
-            transcript = transcriptRepository.save(transcript);
+            // Do NOT promote a FAILED (or segment-less) transcript to COMPLETED. TranscriptionService
+            // treats COMPLETED as "already transcribed", so a false COMPLETED permanently blocks a retry,
+            // and the app would show an empty transcript as successfully finished.
+            boolean hasSegments = !segmentRepository
+                    .findByTranscriptIdOrderBySegmentIndex(transcriptId).isEmpty();
+            if (transcript.getStatus() == TranscriptionStatus.FAILED || !hasSegments) {
+                log.warn("MeetingIntelligenceService: transcript {} is {} with {} segments — " +
+                                "building a placeholder summary without finalizing the transcript",
+                        transcriptId, transcript.getStatus(), hasSegments ? "some" : "no");
+            } else {
+                log.info("MeetingIntelligenceService: Finalizing transcript {} from status {} to COMPLETED", transcriptId, transcript.getStatus());
+                transcript.setStatus(TranscriptionStatus.COMPLETED);
+                transcript = transcriptRepository.save(transcript);
+            }
         }
 
         Long meetingId = transcript.getMeetingId();
@@ -119,64 +184,53 @@ public class MeetingIntelligenceService {
                     s.setTranscriptId(transcriptId);
                     return s;
                 });
-        
+
         summary.setStatus("PROCESSING");
         summary = summaryRepository.save(summary);
+        final Long summaryId = summary.getId();
 
         try {
             List<TranscriptSegment> segments = segmentRepository.findByTranscriptIdOrderBySegmentIndex(transcriptId);
             String fullText = transcript.getFullText() != null ? transcript.getFullText() : "";
 
             if (fullText.isBlank() && segments.isEmpty()) {
-                summary.setSummary("No transcript content provided");
-                summary.setKeyPointsJson("[]");
-                summary.setDecisionsJson("[]");
-                summary.setTopicsJson("[]");
-                summary.setQuestionsJson("[]");
-                summary.setStatus("COMPLETED");
-                return summaryRepository.save(summary);
+                final MeetingSummary emptySummary = summary;
+                transactionTemplate.executeWithoutResult(tx -> {
+                    emptySummary.setSummary("No transcript content provided");
+                    emptySummary.setKeyPointsJson("[]");
+                    emptySummary.setDecisionsJson("[]");
+                    emptySummary.setTopicsJson("[]");
+                    emptySummary.setQuestionsJson("[]");
+                    emptySummary.setStatus("COMPLETED");
+                    summaryRepository.save(emptySummary);
+                });
+                return emptySummary;
             }
 
             IntelligenceResult result = provider.analyze(fullText, segments, transcript.getLanguage());
 
-            summary.setSummary(result.summary());
-            summary.setKeyPointsJson(toJson(result.keyPoints()));
-            summary.setDecisionsJson(toJson(result.decisions()));
-            summary.setTopicsJson(toJson(result.topics()));
-            summary.setQuestionsJson(toJson(result.questions()));
-            summary.setAnalysisJson(toJson(result.analysisMetrics()));
-            summary.setProviderName(result.providerName());
-            summary.setModelMetadata(result.modelMetadata());
-            summary.setStatus("COMPLETED");
+            // Summary fields and action items commit together: a half-written result would show a
+            // completed summary with a truncated action-item list.
+            List<ActionItem> savedItems = transactionTemplate.execute(
+                    tx -> writeResult(meetingId, summaryId, result));
+            if (savedItems == null) {
+                throw new IntelligenceException("Could not persist the intelligence result for summary " + summaryId);
+            }
 
-            summary = summaryRepository.save(summary);
+            summary = summaryRepository.findById(summaryId).orElse(summary);
 
-            actionItemRepository.deleteByMeetingSummaryId(summary.getId());
-
-            List<ActionItem> savedItems = new ArrayList<>();
-            if (result.actionItems() != null) {
-                for (ActionItemData data : result.actionItems()) {
-                    ActionItem item = new ActionItem();
-                    item.setMeetingId(meetingId);
-                    item.setMeetingSummaryId(summary.getId());
-                    item.setDescription(data.description());
-                    item.setAssignedUser(data.assignedUser());
-                    item.setDueDate(data.dueDate());
-                    item.setConfidence(data.confidence() != null ? data.confidence() : 0.5);
-                    item.setStatus(ActionItemStatus.PENDING);
-                    item = actionItemRepository.save(item);
-                    savedItems.add(item);
-
-                    if (item.getAssignedUser() != null && !item.getAssignedUser().isBlank()) {
-                        eventPublisher.publishEvent(new SpringActionItemAssignedEvent(
-                            this, item.getId(), meetingId, item.getAssignedUser(), item.getDescription()
-                        ));
-                    }
+            // Notifications and events fire only after the writes are committed, so a listener can
+            // never read the summary before it exists.
+            for (ActionItem item : savedItems) {
+                if (item.getAssignedUser() != null && !item.getAssignedUser().isBlank()) {
+                    eventPublisher.publishEvent(new SpringActionItemAssignedEvent(
+                        this, item.getId(), meetingId, item.getAssignedUser(), item.getDescription()
+                    ));
                 }
             }
 
             log.info("MeetingIntelligenceService: Persisted intelligence summary {} for meeting {} with {} action items",
-                    summary.getId(), meetingId, savedItems.size());
+                    summaryId, meetingId, savedItems.size());
 
             if (messagingTemplate != null) {
                 messagingTemplate.convertAndSend(
@@ -202,7 +256,7 @@ public class MeetingIntelligenceService {
                         Map.of(
                                 "type", "AI_SUMMARY_READY",
                                 "meetingId", meetingId,
-                                "summaryId", summary.getId(),
+                                "summaryId", summaryId,
                                 "actionItemCount", savedItems.size(),
                                 "timestamp", System.currentTimeMillis()
                         )
@@ -211,7 +265,7 @@ public class MeetingIntelligenceService {
 
             eventPublisher.publishEvent(new SpringAiSummaryReadyEvent(
                     this,
-                    summary.getId(),
+                    summaryId,
                     meetingId,
                     transcriptId,
                     savedItems.size(),
@@ -221,10 +275,50 @@ public class MeetingIntelligenceService {
             return summary;
         } catch (Exception e) {
             log.error("MeetingIntelligenceService: Intelligence generation failed for transcript {}", transcriptId, e);
-            summary.setStatus("FAILED");
-            summaryRepository.save(summary);
+            // Must commit even though the failure is rethrown: a rolled-back FAILED would leave the
+            // summary at PROCESSING forever, and the client would wait for a result that never comes.
+            transactionTemplate.executeWithoutResult(tx -> summaryRepository.findById(summaryId).ifPresent(s -> {
+                if (!"COMPLETED".equalsIgnoreCase(s.getStatus())) {
+                    s.setStatus("FAILED");
+                    summaryRepository.save(s);
+                }
+            }));
             throw (e instanceof IntelligenceException) ? (IntelligenceException) e : new IntelligenceException(e.getMessage(), e);
         }
+    }
+
+    private List<ActionItem> writeResult(Long meetingId, Long summaryId, IntelligenceResult result) {
+        MeetingSummary summary = summaryRepository.findById(summaryId).orElseThrow(
+                () -> new IllegalStateException("Summary disappeared while persisting: " + summaryId));
+
+        summary.setSummary(result.summary());
+        summary.setKeyPointsJson(toJson(result.keyPoints()));
+        summary.setDecisionsJson(toJson(result.decisions()));
+        summary.setTopicsJson(toJson(result.topics()));
+        summary.setQuestionsJson(toJson(result.questions()));
+        summary.setAnalysisJson(toJson(result.analysisMetrics()));
+        summary.setProviderName(result.providerName());
+        summary.setModelMetadata(result.modelMetadata());
+        summary.setStatus("COMPLETED");
+        summary = summaryRepository.save(summary);
+
+        actionItemRepository.deleteByMeetingSummaryId(summary.getId());
+
+        List<ActionItem> savedItems = new ArrayList<>();
+        if (result.actionItems() != null) {
+            for (ActionItemData data : result.actionItems()) {
+                ActionItem item = new ActionItem();
+                item.setMeetingId(meetingId);
+                item.setMeetingSummaryId(summary.getId());
+                item.setDescription(data.description());
+                item.setAssignedUser(data.assignedUser());
+                item.setDueDate(data.dueDate());
+                item.setConfidence(data.confidence() != null ? data.confidence() : 0.5);
+                item.setStatus(ActionItemStatus.PENDING);
+                savedItems.add(actionItemRepository.save(item));
+            }
+        }
+        return savedItems;
     }
 
     @Transactional
@@ -238,7 +332,7 @@ public class MeetingIntelligenceService {
         Meeting meeting = meetingRepository.findById(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meeting not found"));
 
-        Optional<MeetingSummary> existingOpt = summaryRepository.findByMeetingId(meetingId);
+        Optional<MeetingSummary> existingOpt = findLatestSummary(meetingId);
         if (!forceRefresh && existingOpt.isPresent() && "COMPLETED".equalsIgnoreCase(existingOpt.get().getStatus())) {
             return existingOpt.get();
         }
@@ -275,8 +369,10 @@ public class MeetingIntelligenceService {
                             seg.setSpeaker(lt.getSpeaker() != null && !lt.getSpeaker().isBlank() ? lt.getSpeaker().trim() : "Participant");
                             seg.setText(text);
                             long ts = (lt.getTimestamp() != null && lt.getTimestamp() > 0) ? lt.getTimestamp() : System.currentTimeMillis();
-                            seg.setStartMs(ts);
-                            seg.setEndMs(ts + 2000L);
+                            // Chapter offsets are relative to meeting start, never raw epoch millis.
+                            long offset = relativeOffsetMs(meeting, ts, segIdx);
+                            seg.setStartMs(offset);
+                            seg.setEndMs(offset + 2000L);
                             seg.setConfidence(0.95);
                             segmentRepository.save(seg);
                             collectedTexts.add(text);
@@ -314,9 +410,14 @@ public class MeetingIntelligenceService {
                             seg.setSegmentIndex(segIdx++);
                             seg.setSpeaker(resolveSenderName(msg.getSenderId()));
                             seg.setText(msg.getMessage().trim());
-                            long ts = System.currentTimeMillis();
-                            seg.setStartMs(ts);
-                            seg.setEndMs(ts + 1000L);
+                            long offset = relativeOffsetMs(
+                                    meeting,
+                                    msg.getCreatedAt() != null
+                                            ? msg.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                                            : null,
+                                    segIdx);
+                            seg.setStartMs(offset);
+                            seg.setEndMs(offset + 1000L);
                             seg.setConfidence(0.95);
                             segmentRepository.save(seg);
                             chatTexts.add(seg.getSpeaker() + ": " + seg.getText());
@@ -349,6 +450,10 @@ public class MeetingIntelligenceService {
                     return generateIntelligence(transcript.getId());
                 } catch (Exception e) {
                     log.warn("MeetingIntelligenceService: Failed to process real intelligence for transcript {}: {}", transcript.getId(), e.getMessage());
+                    // generateIntelligence() already created/updated the summary for this transcript.
+                    // Reusing it here is essential: creating another one left the meeting with two
+                    // summary rows, which broke every later summary read for that meeting.
+                    existingOpt = findLatestSummary(meetingId);
                 }
             }
         }
@@ -371,6 +476,9 @@ public class MeetingIntelligenceService {
                 : "Host";
 
         boolean isLive = meeting.getStatus() == MeetingStatus.LIVE;
+        if (isLive && existingOpt.isPresent() && isPlaceholderSummary(existingOpt.get())) {
+            return existingOpt.get();
+        }
         if (isLive) {
             summary.setSummary("Live meeting '" + meeting.getTitle() + "' in progress. MeetMind AI Copilot is actively listening to speech and chat to synthesize real-time executive takeaways, decisions, and action items.");
             summary.setKeyPointsJson(toJson(List.of(
@@ -423,8 +531,10 @@ public class MeetingIntelligenceService {
         Meeting meeting = meetingRepository.findById(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meeting not found"));
 
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
-                .orElseGet(() -> autoGenerateSummaryOnMeetingEnd(meetingId));
+        MeetingSummary summary = findLatestSummary(meetingId).orElse(null);
+        if (summary == null || (isPlaceholderSummary(summary) && meeting.getStatus() == MeetingStatus.ENDED)) {
+            summary = autoGenerateSummaryOnMeetingEnd(meetingId);
+        }
 
         List<ActionItem> allActionItems = actionItemRepository.findByMeetingId(meetingId);
 
@@ -502,7 +612,7 @@ public class MeetingIntelligenceService {
             boolean isAiRepOwner = aiRepresentativeRepository.findByMeetingIdAndOwnerId(m.getId(), user.getId()).isPresent();
 
             if (isHost || isParticipant || isAiRepOwner) {
-                MeetingSummary summary = summaryRepository.findByMeetingId(m.getId()).orElse(null);
+                MeetingSummary summary = findLatestSummary(m.getId()).orElse(null);
                 List<ActionItem> actionItems = actionItemRepository.findByMeetingId(m.getId());
                 List<AiRepresentative> aiReps = aiRepresentativeRepository.findByMeetingId(m.getId());
 
@@ -547,15 +657,10 @@ public class MeetingIntelligenceService {
         Meeting meeting = meetingRepository.findById(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meeting not found"));
 
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId).orElse(null);
+        MeetingSummary summary = findLatestSummary(meetingId).orElse(null);
 
         boolean isLive = meeting.getStatus() == MeetingStatus.LIVE;
-        boolean isPlaceholder = summary != null && (
-                summary.getSummary() == null ||
-                summary.getSummary().contains("actively listening") ||
-                summary.getSummary().contains("will populate") ||
-                summary.getSummary().contains("records will populate")
-        );
+        boolean isPlaceholder = isPlaceholderSummary(summary);
 
         if (summary == null || (isLive && isPlaceholder) || (isPlaceholder && meeting.getStatus() == MeetingStatus.ENDED)) {
             try {
@@ -630,7 +735,7 @@ public class MeetingIntelligenceService {
 
     public List<String> listDecisions(Long meetingId, User user) {
         verifyAccess(meetingId, user.getId());
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId).orElse(null);
+        MeetingSummary summary = findLatestSummary(meetingId).orElse(null);
         if (summary == null) {
             return List.of();
         }
@@ -644,7 +749,7 @@ public class MeetingIntelligenceService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Decision text cannot be empty");
         }
 
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
+        MeetingSummary summary = findLatestSummary(meetingId)
                 .orElseGet(() -> {
                     MeetingSummary s = new MeetingSummary();
                     s.setMeetingId(meetingId);
@@ -682,7 +787,7 @@ public class MeetingIntelligenceService {
     @Transactional
     public List<String> deleteDecision(Long meetingId, int index, User user) {
         verifyAccess(meetingId, user.getId());
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
+        MeetingSummary summary = findLatestSummary(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meeting summary not found"));
 
         List<String> decisions = new ArrayList<>(fromJsonList(summary.getDecisionsJson()));
@@ -719,11 +824,7 @@ public class MeetingIntelligenceService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Transcript does not belong to this meeting");
             }
 
-            if (transcript.getStatus() != TranscriptionStatus.COMPLETED) {
-                transcript.setStatus(TranscriptionStatus.COMPLETED);
-                transcriptRepository.save(transcript);
-            }
-
+            // generateIntelligence() finalizes the transcript itself, and only when it has segments.
             generateIntelligence(transcriptId);
         } else {
             generateOrUpdateMeetingIntelligence(meetingId, true);
@@ -833,14 +934,14 @@ public class MeetingIntelligenceService {
 
     public List<TopicChapter> listChapters(Long meetingId, User user) {
         verifyAccess(meetingId, user.getId());
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
+        MeetingSummary summary = findLatestSummary(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Summary not found"));
         return extractChaptersFromSummary(summary);
     }
 
     public List<ParkingQuestion> listParkingQuestions(Long meetingId, User user) {
         verifyAccess(meetingId, user.getId());
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
+        MeetingSummary summary = findLatestSummary(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Summary not found"));
         return extractParkingLotFromSummary(summary);
     }
@@ -848,7 +949,7 @@ public class MeetingIntelligenceService {
     @Transactional
     public List<ParkingQuestion> addParkingQuestion(Long meetingId, String question, String askedBy, String status, User user) {
         verifyAccess(meetingId, user.getId());
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
+        MeetingSummary summary = findLatestSummary(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Summary not found"));
 
         List<ParkingQuestion> items = new ArrayList<>(extractParkingLotFromSummary(summary));
@@ -894,7 +995,7 @@ public class MeetingIntelligenceService {
     @Transactional
     public List<ParkingQuestion> updateParkingQuestionStatus(Long meetingId, int index, String status, String notes, User user) {
         verifyAccess(meetingId, user.getId());
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
+        MeetingSummary summary = findLatestSummary(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Summary not found"));
 
         List<ParkingQuestion> items = new ArrayList<>(extractParkingLotFromSummary(summary));
@@ -942,7 +1043,7 @@ public class MeetingIntelligenceService {
     @Transactional
     public List<ParkingQuestion> deleteParkingQuestion(Long meetingId, int index, User user) {
         verifyAccess(meetingId, user.getId());
-        MeetingSummary summary = summaryRepository.findByMeetingId(meetingId)
+        MeetingSummary summary = findLatestSummary(meetingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Summary not found"));
 
         List<ParkingQuestion> items = new ArrayList<>(extractParkingLotFromSummary(summary));
@@ -1024,7 +1125,7 @@ public class MeetingIntelligenceService {
             } catch (Exception ignored) {}
         }
 
-        Optional<MeetingSummary> summaryOpt = summaryRepository.findByMeetingId(meetingId);
+        Optional<MeetingSummary> summaryOpt = findLatestSummary(meetingId);
         summaryOpt.ifPresent(s -> {
             if (s.getSummary() != null && !s.getSummary().isBlank()) {
                 contextBuilder.append("Current AI Synthesis Summary: ").append(s.getSummary()).append("\n");
@@ -1038,7 +1139,7 @@ public class MeetingIntelligenceService {
                 log.info("MeetingIntelligenceService: Answering assistant query for meeting {}: '{}'", meetingId, question);
                 return geminiService.askMeetingAssistant(fullContext, question);
             } catch (Exception e) {
-                log.error("MeetingIntelligenceService: Gemini assistant query failed: {}", e.getMessage());
+                log.error("MeetingIntelligenceService: Gemini assistant query failed: {}", e.getMessage(), e);
             }
         }
 

@@ -20,12 +20,14 @@ public final class SecurityUtils {
         if (authentication.getPrincipal() instanceof UserPrincipal up) {
             return up.getUser();
         }
-        if (authentication.getPrincipal() instanceof org.springframework.security.core.userdetails.UserDetails ud) {
-            User mockUser = new User();
-            mockUser.setEmail(ud.getUsername());
-            mockUser.setName(ud.getUsername());
-            mockUser.setId(10L); // Default ID for mock testing principal
-            return mockUser;
+        if (authentication.getPrincipal() instanceof org.springframework.security.core.userdetails.UserDetails) {
+            // A plain UserDetails carries no account id. JwtAuthenticationFilter always installs the
+            // User entity as the principal, so this branch means nothing usable identified the caller.
+            // Never fall back to a shared id here: it would serve one account's data to whoever
+            // happened to authenticate through the other mechanism.
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Authenticated principal does not map to a user account");
         }
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid user authentication");
     }

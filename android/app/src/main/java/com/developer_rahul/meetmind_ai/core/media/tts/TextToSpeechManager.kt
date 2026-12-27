@@ -1,6 +1,7 @@
 package com.developer_rahul.meetmind_ai.core.media.tts
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -23,6 +24,13 @@ class TextToSpeechManager(private val context: Context) : TextToSpeech.OnInitLis
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             isInitialized = true
+            tts?.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            tts?.setSpeechRate(1.0f)
             tts?.language = Locale.ENGLISH
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
@@ -52,7 +60,13 @@ class TextToSpeechManager(private val context: Context) : TextToSpeech.OnInitLis
 
         val locale = getLocaleForLanguage(languageCode)
         try {
-            val result = tts?.setLanguage(locale)
+            var result = tts?.setLanguage(locale)
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                if (locale.language == "mr") {
+                    val hindi = Locale("hi", "IN")
+                    result = tts?.setLanguage(hindi)
+                }
+            }
             if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
                 Log.w(TAG, "Language $languageCode ($locale) missing data/not supported. Fallback to English.")
                 tts?.language = Locale.ENGLISH

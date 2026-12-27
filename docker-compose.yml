@@ -1,7 +1,31 @@
-
+# MeetMind AI — full local stack.
+#
+#   docker compose up -d --build
+#
+# One setting decides whether clients can actually reach the media services:
+#
+#   MEETMIND_PUBLIC_HOST   the address a phone or browser uses to reach this machine.
+#                          "127.0.0.1" works only for processes on this host; a phone needs
+#                          the LAN address (e.g. 10.52.150.113) or a public host name.
+#
+# The backend derives the LiveKit WebSocket URL and the TURN relay URL from that value, so a
+# client is never handed a container-internal name such as "livekit:7880" or "coturn:3478" —
+# those resolve nowhere outside Docker.
+#
+# This file is a development stack and deliberately turns three production defaults off:
+#
+#   MEETMIND_MEDIA_SECURE=false   plain ws:/turn: — there is no TLS terminator in front of
+#                                 livekit/coturn here (TLS would need certificates and a
+#                                 reverse proxy; production sets this to true).
+#   RECORDING_STORAGE_TYPE=local  recordings stay in the recordings_data volume. Switch to
+#                                 "s3" to use the MinIO service below (or a real bucket).
+#   MANAGEMENT_EXPOSURE           health,info only; metrics/prometheus need MANAGEMENT_TOKEN.
+#
+# Kafka stays on: it is what makes realtime fan-out work across more than one backend instance.
 services:
   postgres:
     image: postgres:15
+    restart: unless-stopped
     environment:
       POSTGRES_DB: meetmind
       POSTGRES_USER: postgres
@@ -10,20 +34,35 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d meetmind"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
   redis:
     image: redis:7
+    restart: unless-stopped
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
+  # Kafka carries the realtime events between backend instances, so these two containers are part
+  # of a normal run. Without them every node only reaches the clients connected to itself.
   zookeeper:
     image: confluentinc/cp-zookeeper:7.4.0
+    restart: unless-stopped
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
 
   kafka:
     image: confluentinc/cp-kafka:7.4.0
+    restart: unless-stopped
     depends_on:
       - zookeeper
     ports:
@@ -37,26 +76,108 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
 
-
+  # WebRTC SFU: the primary media path used by the Android client.
   livekit:
     image: livekit/livekit-server:latest
-    command: --dev
+    restart: unless-stopped
+    environment:
+      MEETMIND_PUBLIC_HOST: ${MEETMIND_PUBLIC_HOST:-127.0.0.1}
+      LIVEKIT_KEYS: "devkey: secret"
+    # --node-ip makes the server advertise the host address in its ICE candidates. Without it the
+    # container advertises its bridge address (172.x), which no phone can route to.
+    command:
+      - --dev
+      - --bind=0.0.0.0
+      - --node-ip=${MEETMIND_PUBLIC_HOST:-127.0.0.1}
     ports:
       - "7880:7880"
       - "7881:7881"
       - "7882:7882/udp"
-    environment:
-      LIVEKIT_KEYS: "devkey: secret"
 
+  # TURN relay for the peer-to-peer fallback used when the SFU is unavailable. STUN alone cannot
+  # relay media, so without this service calls fail whenever a peer is behind symmetric NAT or on
+  # mobile data. Credentials are shared with the backend and advertised through
+  # GET /api/webrtc/ice-servers.
+  coturn:
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    environment:
+      MEETMIND_PUBLIC_HOST: ${MEETMIND_PUBLIC_HOST:-127.0.0.1}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_USER: ${WEBRTC_TURN_USERNAME:-meetmind}
+      TURN_PASS: ${WEBRTC_TURN_CREDENTIAL:-meetmind}
+    # Relayed media leaves through the published 49160-49200 range, so coturn must advertise the
+    # host address rather than its own container address. The flag is only added when a usable
+    # address exists: an empty --external-ip makes turnserver refuse to start.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        EXTERNAL="$${TURN_EXTERNAL_IP:-$$MEETMIND_PUBLIC_HOST}"
+        if [ -n "$$EXTERNAL" ]; then set -- --external-ip="$$EXTERNAL"; fi
+        exec turnserver --no-cli --lt-cred-mech --fingerprint --realm=meetmind --user="$$TURN_USER:$$TURN_PASS" --min-port=49160 --max-port=49200 "$$@"
+    ports:
+      - "3478:3478"
+      - "3478:3478/udp"
+      - "49160-49200:49160-49200/udp"
+
+  # Opt-in S3-compatible object storage, used to exercise recording.storage.type=s3 without an
+  # AWS account. S3Mock answers the subset of the S3 API this backend uses and pre-creates the
+  # bucket; it sits behind the "s3" profile, so a plain `docker compose up -d` leaves it out:
+  #
+  #   docker compose --profile s3 up -d
+  #   RECORDING_STORAGE_TYPE=s3 RECORDING_S3_ENDPOINT=http://s3mock:9090 \
+  #   RECORDING_S3_PATH_STYLE=true RECORDING_S3_BUCKET=meetmind-recordings \
+  #   RECORDING_S3_ACCESS_KEY=foo RECORDING_S3_SECRET_KEY=bar \
+  #   docker compose up -d backend
+  #
+  # S3Mock ignores the signature, but the client still needs credentials to sign with, which is
+  # why the two keys are passed explicitly.
+  #
+  # A real deployment points RECORDING_S3_ENDPOINT at its provider instead (leave it blank for
+  # AWS S3). MinIO works too, but minio/minio stopped publishing public images, so its image has
+  # to come from your own registry.
+  s3mock:
+    image: adobe/s3mock:latest
+    profiles: ["s3"]
+    restart: unless-stopped
+    command: ["-initialBuckets=${RECORDING_S3_BUCKET:-meetmind-recordings}"]
+    ports:
+      - "9090:9090"
+  
+    # Creates no bucket and runs no migration: S3Mock pre-creates RECORDING_S3_BUCKET above, and a
+  # real bucket is expected to exist already — the backend refuses to start when it does not.
+  
   backend:
-    build: ./meetmind-backend
+    build:
+      context: ./meetmind-backend
+      # Fast local path: scripts\run-stack.ps1 builds the jar on the host, so only the packaging
+      # happens here. Set BACKEND_DOCKERFILE=Dockerfile to build from source inside Docker instead
+      # (re-downloads the whole Maven repository, minutes instead of seconds).
+      dockerfile: ${BACKEND_DOCKERFILE:-Dockerfile.runtime}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "8080:8080"
-    depends_on:
-      - postgres
-      - redis
-      - kafka
+    # Recordings live under /app/uploads (recording.storage-dir). Without this volume they
+    # disappear with the container on every recreate.
+    volumes:
+      - recordings_data:/app/uploads
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
     environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # Single source of truth for every address handed to a client.
+      MEETMIND_PUBLIC_HOST: ${MEETMIND_PUBLIC_HOST:-127.0.0.1}
+
       DB_URL: jdbc:postgresql://postgres:5432/meetmind
       DB_USERNAME: postgres
       DB_PASSWORD: password
@@ -64,20 +185,60 @@ services:
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: password
       SPRING_REDIS_HOST: redis
-      SPRING_KAFKA_ENABLED: "false"
+      # On: realtime events (chat, participants, AI results) travel over Kafka, so a client
+      # connected to one backend instance still sees a meeting hosted by another.
+      SPRING_KAFKA_ENABLED: "true"
+      SPRING_KAFKA_AUTO_STARTUP: "true"
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      JWT_SECRET: 4lFDPaatXYbxc5nObM7KN1xtycTt+wV5jQcUG0RYnfM=
+      JWT_SECRET: ${JWT_SECRET:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
       JWT_EXPIRATION: 86400000
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost:8081}
+
+      # Left blank on purpose: the backend derives these from MEETMIND_PUBLIC_HOST. Set them only
+      # to point at an external provider (Metered, Twilio, Cloudflare Calls, ...).
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret}
+      WEBRTC_TURN_URL: ${WEBRTC_TURN_URL:-}
+      WEBRTC_TURN_USERNAME: ${WEBRTC_TURN_USERNAME:-meetmind}
+      WEBRTC_TURN_CREDENTIAL: ${WEBRTC_TURN_CREDENTIAL:-meetmind}
+
       SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-smtp.gmail.com}
       SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-587}
       SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
       SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@meetmind.ai}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-MeetMind AI}
-      LIVEKIT_URL: ${LIVEKIT_URL:-ws://10.35.242.113:7880}
-      LIVEKIT_API_KEY: devkey
-      LIVEKIT_API_SECRET: secret
       MAIL_REPLYTO_ADDRESS: ${MAIL_REPLYTO_ADDRESS:-noreply@meetmind.ai}
+
+      # AI: transcription and meeting intelligence read these from the environment.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      TRANSCRIPTION_PROVIDER: ${TRANSCRIPTION_PROVIDER:-gemini}
+      INTELLIGENCE_PROVIDER: ${INTELLIGENCE_PROVIDER:-gemini}
+      RECORDING_FFMPEG_PATH: ${RECORDING_FFMPEG_PATH:-ffmpeg}
+      
+      # Recording storage. "local" keeps bytes in the recordings_data volume; "s3" sends them to
+      # the bucket below (the s3mock service under the s3 profile, or a real S3/R2 bucket), which
+      # is what makes a recording downloadable from any instance.
+      RECORDING_STORAGE_TYPE: ${RECORDING_STORAGE_TYPE:-local}
+      RECORDING_STORAGE_DIR: ${RECORDING_STORAGE_DIR:-uploads/recordings}
+      RECORDING_S3_BUCKET: ${RECORDING_S3_BUCKET:-meetmind-recordings}
+      RECORDING_S3_REGION: ${RECORDING_S3_REGION:-us-east-1}
+      RECORDING_S3_ENDPOINT: ${RECORDING_S3_ENDPOINT:-}
+      RECORDING_S3_ACCESS_KEY: ${RECORDING_S3_ACCESS_KEY:-}
+      RECORDING_S3_SECRET_KEY: ${RECORDING_S3_SECRET_KEY:-}
+      RECORDING_S3_PATH_STYLE: ${RECORDING_S3_PATH_STYLE:-false}
+      
+      # There is no TLS in front of livekit/coturn in this stack, so the derived endpoints stay
+      # ws:// and turn:. Production leaves this unset (prod.properties defaults it to true).
+      MEETMIND_MEDIA_SECURE: ${MEETMIND_MEDIA_SECURE:-false}
+      
+      # /actuator/metrics and /actuator/prometheus share the public port, so they are excluded
+      # unless a scrape token is configured.
+      MANAGEMENT_EXPOSURE: ${MANAGEMENT_EXPOSURE:-health,info}
+      MANAGEMENT_TOKEN: ${MANAGEMENT_TOKEN:-}
 
 volumes:
   postgres_data:
+  recordings_data:

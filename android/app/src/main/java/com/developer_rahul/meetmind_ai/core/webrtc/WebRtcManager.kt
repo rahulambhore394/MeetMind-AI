@@ -2,6 +2,7 @@ package com.developer_rahul.meetmind_ai.core.webrtc
 
 import android.content.Context
 import android.util.Log
+import com.developer_rahul.meetmind_ai.core.preferences.MeetMindPreferences
 import com.developer_rahul.meetmind_ai.core.webrtc.data.remote.dto.IceServerDto
 import org.webrtc.*
 import org.webrtc.audio.AudioDeviceModule
@@ -44,9 +45,12 @@ class WebRtcManager(
         val defaultVideoEncoderFactory = DefaultVideoEncoderFactory(eglBaseContext, true, true)
         val defaultVideoDecoderFactory = DefaultVideoDecoderFactory(eglBaseContext)
 
+        // "Noise Cancellation" in Settings drives the hardware AEC/NS pair. The software
+        // echo canceller inside JavaAudioDeviceModule stays enabled either way.
+        val hardwareNoiseProcessing = MeetMindPreferences.getInstance(context).noiseCancellation.value
         val adm = JavaAudioDeviceModule.builder(context)
-            .setUseHardwareAcousticEchoCanceler(false)
-            .setUseHardwareNoiseSuppressor(false)
+            .setUseHardwareAcousticEchoCanceler(hardwareNoiseProcessing)
+            .setUseHardwareNoiseSuppressor(hardwareNoiseProcessing)
             .setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION)
             .setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
                 override fun onWebRtcAudioRecordInitError(errorMessage: String?) {

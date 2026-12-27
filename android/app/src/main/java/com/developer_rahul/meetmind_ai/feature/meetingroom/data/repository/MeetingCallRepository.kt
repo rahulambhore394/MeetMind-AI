@@ -57,6 +57,14 @@ class MeetingCallRepository(
     // Flag indicating SFU media server mode vs P2P Mesh mode
     private var isSfuMode = false
 
+    /** "HD Video" in Settings caps a two-party call at 480p when disabled. */
+    private val hdVideoEnabled: Boolean
+        get() = runCatching {
+            com.developer_rahul.meetmind_ai.core.preferences.MeetMindPreferences
+                .getInstance(com.developer_rahul.meetmind_ai.MeetMindApplication.instance)
+                .hdVideoEnabled.value
+        }.getOrDefault(true)
+
     init {
         scope.launch {
             webSocketManager.signalingMessages.collect { message ->
@@ -166,7 +174,11 @@ class MeetingCallRepository(
 
         val (targetWidth, targetHeight, targetFps, maxBitrateBps, scaleDownFactor) = when {
             totalParticipants <= 2 -> {
-                ScalabilityParams(1280, 720, 30, 1_500_000, 1.0)
+                if (hdVideoEnabled) {
+                    ScalabilityParams(1280, 720, 30, 1_500_000, 1.0)
+                } else {
+                    ScalabilityParams(640, 480, 24, 500_000, 1.5)
+                }
             }
             totalParticipants in 3..4 -> {
                 ScalabilityParams(640, 480, 24, 500_000, 1.5)
@@ -300,26 +312,50 @@ class MeetingCallRepository(
                         }
 
                         scope.launch {
+                            var previousVideoPeers = emptySet<Long>()
                             liveKitMediaManager.remoteVideoTracks.collect { tracks ->
                                 tracks.forEach { (peerId, track) ->
                                     _events.emit(MeetingCallEvent.RemoteStreamReady(peerId, sfuVideoTrack = track))
                                 }
+                                (previousVideoPeers - tracks.keys).forEach { removedPeerId ->
+                                    _events.emit(MeetingCallEvent.MediaStateChanged(removedPeerId, videoEnabled = false))
+                                }
+                                previousVideoPeers = tracks.keys
                             }
                         }
 
                         scope.launch {
+                            var previousScreenPeers = emptySet<Long>()
                             liveKitMediaManager.remoteScreenTracks.collect { tracks ->
                                 tracks.forEach { (peerId, track) ->
                                     _events.emit(MeetingCallEvent.ScreenShareStarted(userId = peerId, sfuVideoTrack = track))
                                 }
+                                (previousScreenPeers - tracks.keys).forEach { stoppedPeerId ->
+                                    _events.emit(MeetingCallEvent.ScreenShareStopped(stoppedPeerId))
+                                }
+                                previousScreenPeers = tracks.keys
                             }
                         }
 
                         scope.launch {
+                            liveKitMediaManager.participantDisconnected.collect { peerId ->
+                                _events.emit(MeetingCallEvent.RemoteStreamRemoved(peerId))
+                                _events.emit(MeetingCallEvent.ScreenShareStopped(peerId))
+                            }
+                        }
+
+                        scope.launch {
+                            var previousSpeakers = emptySet<Long>()
                             liveKitMediaManager.activeSpeakers.collect { speakers ->
-                                speakers.forEach { speakerId ->
+                                val started = speakers - previousSpeakers
+                                val stopped = previousSpeakers - speakers
+                                started.forEach { speakerId ->
                                     _events.emit(MeetingCallEvent.MediaStateChanged(speakerId, isSpeaking = true))
                                 }
+                                stopped.forEach { speakerId ->
+                                    _events.emit(MeetingCallEvent.MediaStateChanged(speakerId, isSpeaking = false))
+                                }
+                                previousSpeakers = speakers
                             }
                         }
 
@@ -330,10 +366,20 @@ class MeetingCallRepository(
                         }
 
                         return
+                    } else {
+                        Log.e("MeetingCallRepo", "Failed to connect to LiveKit SFU at ${mediaToken.rtcUrl}")
+                        _events.emit(MeetingCallEvent.Error("Unable to connect to live conference room. Please verify your connection to the server."))
+                        return
                     }
+                } else if (tokenResult is NetworkResult.Error) {
+                    Log.e("MeetingCallRepo", "Failed to obtain LiveKit media token: ${tokenResult.error.message}")
+                    _events.emit(MeetingCallEvent.Error(tokenResult.error.message ?: "Failed to authorize media session."))
+                    return
                 }
             } catch (e: Exception) {
-                Log.w("MeetingCallRepo", "LiveKit SFU setup failed (${e.message}), falling back to WebRTC mesh: ${e.message}")
+                Log.e("MeetingCallRepo", "LiveKit SFU setup error: ${e.message}", e)
+                _events.emit(MeetingCallEvent.Error("Conference error: ${e.message}"))
+                return
             }
         }
 
@@ -903,28 +949,22 @@ class MeetingCallRepository(
     }
 
     fun setAudioEnabled(enabled: Boolean) {
-        if (isSfuMode && liveKitMediaManager != null) {
+        if (liveKitMediaManager != null) {
             scope.launch { liveKitMediaManager.setMicrophoneEnabled(enabled) }
-        } else {
-            webRtcManager.setAudioEnabled(enabled)
-            sendMediaUpdate(audioEnabled = enabled)
         }
+        sendMediaUpdate(audioEnabled = enabled)
     }
 
     fun setVideoEnabled(enabled: Boolean) {
-        if (isSfuMode && liveKitMediaManager != null) {
+        if (liveKitMediaManager != null) {
             scope.launch { liveKitMediaManager.setCameraEnabled(enabled) }
-        } else {
-            webRtcManager.setVideoEnabled(enabled)
-            sendMediaUpdate(videoEnabled = enabled)
         }
+        sendMediaUpdate(videoEnabled = enabled)
     }
 
     fun switchCamera() {
-        if (isSfuMode && liveKitMediaManager != null) {
+        if (liveKitMediaManager != null) {
             scope.launch { liveKitMediaManager.switchCamera() }
-        } else {
-            webRtcManager.switchCamera()
         }
     }
 
@@ -988,6 +1028,17 @@ class MeetingCallRepository(
     fun getLocalScreenTrack(): VideoTrack? = webRtcManager.getLocalScreenTrack()
 
     fun getLocalSfuScreenTrack(): io.livekit.android.room.track.VideoTrack? = liveKitMediaManager?.localScreenTrack?.value
+
+    fun publishData(data: ByteArray, reliable: Boolean = true) {
+        if (isSfuMode && liveKitMediaManager != null) {
+            scope.launch {
+                liveKitMediaManager.publishData(data, reliable)
+            }
+        }
+    }
+
+    val sfuDataMessages: SharedFlow<Pair<String, ByteArray>>?
+        get() = liveKitMediaManager?.dataMessages
 
     private fun sendMediaUpdate(
         audioEnabled: Boolean? = null,

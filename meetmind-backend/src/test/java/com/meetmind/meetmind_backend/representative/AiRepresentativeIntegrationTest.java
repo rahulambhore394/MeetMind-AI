@@ -138,7 +138,11 @@ public class AiRepresentativeIntegrationTest {
         participantToken = jwtService.generateToken(participant.getId(), participant.getEmail());
         outsiderToken = jwtService.generateToken(outsider.getId(), outsider.getEmail());
 
-        validTempMediaFile = Files.createTempFile("approved-intro-", ".mp4");
+        // Media must live inside the configured recordings root (recording.storage-dir), and the
+        // reference has to be resolvable against that root, so it stays absolute.
+        Path mediaRoot = Path.of("uploads/recordings").toAbsolutePath().normalize();
+        Files.createDirectories(mediaRoot);
+        validTempMediaFile = Files.createTempFile(mediaRoot, "approved-intro-", ".mp4");
         Files.write(validTempMediaFile, new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70});
     }
 
@@ -173,8 +177,15 @@ public class AiRepresentativeIntegrationTest {
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getOwnerId()).isEqualTo(participant.getId());
         assertThat(response.getBody().getMeetingId()).isEqualTo(meeting.getId());
-        assertThat(response.getBody().getStatus()).isEqualTo(RepresentativeStatus.SCHEDULED);
+        // The target meeting is already LIVE, so the representative activates immediately.
+        assertThat(response.getBody().getStatus()).isEqualTo(RepresentativeStatus.ACTIVE);
         assertThat(response.getBody().getConsentDisclosure()).isTrue();
+        // Activation must register the automated participant that shows up in the roster.
+        assertThat(participantRepository.findByMeetingIdAndUserId(meeting.getId(), participant.getId()))
+                .isPresent()
+                .get()
+                .extracting(MeetingParticipant::getRole)
+                .isEqualTo(ParticipantRole.AUTOMATED_AGENT);
     }
 
     @Test
@@ -245,24 +256,25 @@ public class AiRepresentativeIntegrationTest {
     @Test
     @Order(5)
     void testStateTransitions_CreatedToScheduledToActiveToCompleted() {
+        // A not-yet-started meeting must keep the representative SCHEDULED until it begins.
         AiRepresentative rep = representativeService.createRepresentative(
-                meeting.getId(), participant, List.of("design"), List.of(), List.of(), null, null
+                meeting2.getId(), host, List.of("design"), List.of(), List.of(), null, null
         );
         assertThat(rep.getStatus()).isEqualTo(RepresentativeStatus.SCHEDULED);
 
         // Upload media
-        representativeService.uploadMedia(meeting.getId(), rep.getId(), validTempMediaFile.toString(), participant);
+        representativeService.uploadMedia(meeting2.getId(), rep.getId(), validTempMediaFile.toString(), host);
 
         // Activate meeting
         meetingEventListener.handleMeetingStarted(new SpringMeetingStartedEvent(
-                this, meeting.getId(), host.getId(), host.getName(), meeting.getTitle()
+                this, meeting2.getId(), host.getId(), host.getName(), meeting2.getTitle()
         ));
         AiRepresentative activeRep = representativeRepository.findById(rep.getId()).orElseThrow();
         assertThat(activeRep.getStatus()).isEqualTo(RepresentativeStatus.ACTIVE);
 
         // End meeting
         meetingEventListener.handleMeetingEnded(new SpringMeetingEndedEvent(
-                this, meeting.getId(), host.getId(), host.getName()
+                this, meeting2.getId(), host.getId(), host.getName()
         ));
         AiRepresentative completedRep = representativeRepository.findById(rep.getId()).orElseThrow();
         assertThat(completedRep.getStatus()).isEqualTo(RepresentativeStatus.COMPLETED);

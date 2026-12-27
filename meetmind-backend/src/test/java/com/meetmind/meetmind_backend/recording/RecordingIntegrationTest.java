@@ -143,13 +143,13 @@ public class RecordingIntegrationTest {
     }
 
     @Test
-    void testStartRecording_Unauthenticated_Returns403() {
+    void testStartRecording_Unauthenticated_Returns401() {
         ResponseEntity<Object> response = restTemplate.postForEntity(
                 "/api/meetings/" + liveMeeting.getId() + "/recordings/start",
                 null,
                 Object.class
         );
-        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
     }
 
     @Test

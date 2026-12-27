@@ -94,6 +94,18 @@ fun AppNavigation(navController: NavHostController) {
                 onResetSuccess = { navController.navigate(Screen.Login.route) }
             )
         }
+
+        // Shown when the backend rejects the stored token; the session is already
+        // cleared by MainViewModel, so the user only needs to sign in again.
+        composable(Screen.SessionExpired.route) {
+            SessionExpiredScreen(
+                onSignInAgain = {
+                    navController.navigate(Screen.Login.route) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
+            )
+        }
         
         composable(Screen.Dashboard.route) {
             MainScreen(

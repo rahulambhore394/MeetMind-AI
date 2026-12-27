@@ -12,6 +12,7 @@ Thumbs.db
 # Java / Spring Boot Backend
 meetmind-backend/target/
 meetmind-backend/uploads/
+uploads/
 *.class
 *.jar
 !**/gradle-wrapper.jar
@@ -20,6 +21,7 @@ meetmind-backend/uploads/
 
 # Android
 android/.gradle/
+android/.kotlin/
 android/app/build/
 android/build/
 android/.navigation/
@@ -30,6 +32,7 @@ android/local.properties
 *.apk
 *.aab
 *.keystore
+*.jks
 
 # Node.js / React Web Dashboard
 web/node_modules/
@@ -47,6 +50,7 @@ yarn-error.log*
 
 # Environment & Secrets
 .env
+.env.prod
 *.env
 application-local.yml
 application-secrets.yml

@@ -74,11 +74,16 @@ class MeetingWebSocketManager(
     private var reconnectAttempt = 0
     private val maxReconnectDelay = 30000L // 30 seconds
 
+    @Volatile
+    private var isStompConnected = false
+
     fun connect() {
         if (stompClient != null) return
         reconnectAttempt = 0
         doConnect()
     }
+
+    fun isConnected(): Boolean = isStompConnected && stompClient != null
 
     suspend fun awaitConnection(timeoutMs: Long = 5000L) {
         if (stompClient == null) {
@@ -129,6 +134,7 @@ class MeetingWebSocketManager(
                 connectionState.collect { state ->
                     Log.d("MeetingWS", "Connection State: $state")
                     if (state is StompClient.ConnectionState.Connected) {
+                        isStompConnected = true
                         reconnectJob?.cancel()
                         reconnectJob = null
                         reconnectAttempt = 0
@@ -149,6 +155,7 @@ class MeetingWebSocketManager(
                             }
                         }
                     } else if (state is StompClient.ConnectionState.Disconnected || state is StompClient.ConnectionState.Error) {
+                        isStompConnected = false
                         scheduleReconnect()
                     }
                 }
@@ -488,7 +495,8 @@ class MeetingWebSocketManager(
             put("sentAt", java.time.Instant.now().toString())
         }
         val body = json.encodeToString(jsonElement)
-        stompClient?.send("/app/meetings/$meetingId/chat", body)
+        // The backend only exposes @MessageMapping("/chat.send"). There is no
+        // /app/meetings/{id}/chat handler, so that frame was silently dropped.
         stompClient?.send("/app/chat.send", body)
     }
 

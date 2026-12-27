@@ -1,4 +1,9 @@
+@file:OptIn(io.livekit.android.annotations.Beta::class)
 package com.developer_rahul.meetmind_ai.feature.profile.presentation
+
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -33,11 +38,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.developer_rahul.meetmind_ai.BuildConfig
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.preferences.MeetMindPreferences
+import com.developer_rahul.meetmind_ai.core.security.AppLockManager
 import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.auth.presentation.AuthViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,7 +63,6 @@ fun ProfileScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
-    var showSubscriptionDialog by remember { mutableStateOf(false) }
 
     var editName by remember { mutableStateOf("") }
     var editEmail by remember { mutableStateOf("") }
@@ -76,6 +85,12 @@ fun ProfileScreen(
         if (uiState.updateSuccess) {
             Toast.makeText(context, "Profile updated successfully!", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // A rejected save must say why; the dialog stays open so the user can retry.
+    LaunchedEffect(uiState.error) {
+        val message = uiState.error ?: return@LaunchedEffect
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
     // ==========================================
@@ -242,7 +257,20 @@ fun ProfileScreen(
                         }
                         Switch(
                             checked = passcodeLock,
-                            onCheckedChange = { prefs.setPasscodeLockEnabled(it) },
+                            onCheckedChange = { enabled ->
+                                if (!enabled) {
+                                    prefs.setPasscodeLockEnabled(false)
+                                } else {
+                                    // The lock is enforced with the system credential, so it can
+                                    // only be enabled on a device that actually has one.
+                                    val error = AppLockManager.validateEnable(context, biometricEnabled = false)
+                                    if (error == null) {
+                                        prefs.setPasscodeLockEnabled(true)
+                                    } else {
+                                        Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = EmeraldGreen,
@@ -264,7 +292,18 @@ fun ProfileScreen(
                         }
                         Switch(
                             checked = biometricAuth,
-                            onCheckedChange = { prefs.setBiometricAuthEnabled(it) },
+                            onCheckedChange = { enabled ->
+                                if (!enabled) {
+                                    prefs.setBiometricAuthEnabled(false)
+                                } else {
+                                    val error = AppLockManager.validateEnable(context, biometricEnabled = true)
+                                    if (error == null) {
+                                        prefs.setBiometricAuthEnabled(true)
+                                    } else {
+                                        Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = EmeraldGreen,
@@ -305,79 +344,6 @@ fun ProfileScreen(
                 MeetMindButton(
                     text = "Done",
                     onClick = { showSecurityDialog = false },
-                    modifier = Modifier.height(42.dp),
-                    isAiAction = true
-                )
-            }
-        )
-    }
-
-    // 4. AI Subscription & Credits Dialog
-    if (showSubscriptionDialog) {
-        AlertDialog(
-            onDismissRequest = { showSubscriptionDialog = false },
-            containerColor = CardSurface,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(36.dp).background(Color(0xFFFBBF24).copy(alpha = 0.2f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text("AI Plan & Usage", style = Typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = ElectricIndigo.copy(alpha = 0.15f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NeonCyan.copy(alpha = 0.4f))
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Enterprise Pro AI", style = Typography.titleMedium, fontWeight = FontWeight.Bold, color = NeonCyan)
-                                StatusChip(text = "ACTIVE", color = EmeraldGreen)
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text("Full multi-agent capabilities unlocked", style = Typography.bodySmall, color = TextSecondary)
-                        }
-                    }
-
-                    PlanQuotaItem(label = "Real-time Transcription", usage = "Unlimited mins", icon = Icons.Default.Description)
-                    PlanQuotaItem(label = "AI Representative Digital Twin", usage = "Active 24/7", icon = Icons.Default.SmartToy)
-                    PlanQuotaItem(label = "Meeting Action Item Intelligence", usage = "Instant Generation", icon = Icons.Default.Psychology)
-                    PlanQuotaItem(label = "Cloud Recording Storage", usage = "12.4 GB / 50 GB", icon = Icons.Default.CloudQueue)
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = GlassWhite,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Early Adopter Lifetime License Applied", style = Typography.labelSmall, color = TextSecondary)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                MeetMindButton(
-                    text = "Got It",
-                    onClick = { showSubscriptionDialog = false },
                     modifier = Modifier.height(42.dp),
                     isAiAction = true
                 )
@@ -485,7 +451,8 @@ fun ProfileScreen(
 
                             ProfileStatsBentoCard(
                                 totalMeetings = uiState.totalMeetingsCount,
-                                totalRecordings = uiState.totalRecordingsCount
+                                completedMeetings = uiState.totalCompletedMeetingsCount,
+                                upcomingMeetings = uiState.totalUpcomingMeetingsCount
                             )
 
                             SignOutButton(onClick = { showLogoutConfirmDialog = true })
@@ -527,7 +494,18 @@ fun ProfileScreen(
                                     iconTint = NeonCyan,
                                     title = "AI Proxy & Digital Twin",
                                     subtitle = "Voice synthesis, photo avatar & automated Q&A",
-                                    onClick = onNavigateToAiProxy
+                                    onClick = onNavigateToAiProxy,
+                                    trailingContent = {
+                                        VoiceAssistantBarVisualizer(
+                                            agentState = AgentState.LISTENING,
+                                            audioTrackRef = null,
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.55f)
+                                                .height(14.dp),
+                                            barCount = 7,
+                                            brush = Brush.horizontalGradient(listOf(NeonCyan, ElectricIndigo))
+                                        )
+                                    }
                                 )
                             }
 
@@ -538,16 +516,6 @@ fun ProfileScreen(
                                     title = "Security & Encryption",
                                     subtitle = "End-to-End WebRTC encryption, passcode & biometrics",
                                     onClick = { showSecurityDialog = true }
-                                )
-                            }
-
-                            item {
-                                ProfileOptionCard(
-                                    icon = Icons.Default.AutoAwesome,
-                                    iconTint = Color(0xFFFBBF24),
-                                    title = "AI Subscription & Credits",
-                                    subtitle = "Unlimited smart transcripts, action item summaries",
-                                    onClick = { showSubscriptionDialog = true }
                                 )
                             }
 
@@ -589,7 +557,8 @@ fun ProfileScreen(
                         item {
                             ProfileStatsBentoCard(
                                 totalMeetings = uiState.totalMeetingsCount,
-                                totalRecordings = uiState.totalRecordingsCount
+                                completedMeetings = uiState.totalCompletedMeetingsCount,
+                                upcomingMeetings = uiState.totalUpcomingMeetingsCount
                             )
                         }
 
@@ -614,7 +583,18 @@ fun ProfileScreen(
                                 iconTint = NeonCyan,
                                 title = "AI Proxy & Representative",
                                 subtitle = "Voice clone, photo avatar & auto-reply persona",
-                                onClick = onNavigateToAiProxy
+                                onClick = onNavigateToAiProxy,
+                                trailingContent = {
+                                    VoiceAssistantBarVisualizer(
+                                        agentState = AgentState.LISTENING,
+                                        audioTrackRef = null,
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.55f)
+                                            .height(14.dp),
+                                        barCount = 7,
+                                        brush = Brush.horizontalGradient(listOf(NeonCyan, ElectricIndigo))
+                                    )
+                                }
                             )
                         }
 
@@ -625,16 +605,6 @@ fun ProfileScreen(
                                 title = "Security & Encryption",
                                 subtitle = "E2E WebRTC signaling, passcode & data privacy",
                                 onClick = { showSecurityDialog = true }
-                            )
-                        }
-
-                        item {
-                            ProfileOptionCard(
-                                icon = Icons.Default.AutoAwesome,
-                                iconTint = Color(0xFFFBBF24),
-                                title = "AI Subscription & Plan",
-                                subtitle = "Pro Tier • Unlimited real-time speech translation",
-                                onClick = { showSubscriptionDialog = true }
                             )
                         }
 
@@ -651,25 +621,6 @@ fun ProfileScreen(
                 }
             }
         }
-    }
-}
-
-/**
- * Plan Quota Helper Item
- */
-@Composable
-private fun PlanQuotaItem(label: String, usage: String, icon: ImageVector) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = Typography.bodySmall, color = TextPrimary)
-        }
-        Text(usage, style = Typography.labelSmall, fontWeight = FontWeight.Bold, color = EmeraldGreen)
     }
 }
 
@@ -758,14 +709,14 @@ private fun ProfileHeroCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Badges Row: Pro AI Member + User ID Chip
+            // Badges Row: Account state + User ID Chip
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatusChip(
-                    text = "⚡ PRO AI",
-                    color = NeonCyan
+                    text = "SIGNED IN",
+                    color = EmeraldGreen
                 )
 
                 if (userId > 0) {
@@ -816,12 +767,13 @@ private fun ProfileHeroCard(
 }
 
 /**
- * Profile Stats Bento Card showing metrics (Meetings, Recordings, AI Proxy, Tier).
+ * Profile Stats Bento Card showing metrics derived from the user's real meeting list.
  */
 @Composable
 private fun ProfileStatsBentoCard(
     totalMeetings: Int,
-    totalRecordings: Int
+    completedMeetings: Int,
+    upcomingMeetings: Int
 ) {
     val layout = LocalResponsiveLayout.current
 
@@ -847,28 +799,18 @@ private fun ProfileStatsBentoCard(
             Box(modifier = Modifier.width(1.dp).height(30.dp).background(BorderColor))
 
             ProfileStatItem(
-                count = "$totalRecordings",
-                label = "AI Records",
+                count = "$completedMeetings",
+                label = "Completed",
                 color = NeonCyan
             )
 
             Box(modifier = Modifier.width(1.dp).height(30.dp).background(BorderColor))
 
             ProfileStatItem(
-                count = "Active 🟢",
-                label = "AI Proxy",
+                count = "$upcomingMeetings",
+                label = "Upcoming",
                 color = EmeraldGreen
             )
-
-            if (!layout.isSmallPhone) {
-                Box(modifier = Modifier.width(1.dp).height(30.dp).background(BorderColor))
-
-                ProfileStatItem(
-                    count = "100%",
-                    label = "Audio E2E",
-                    color = Color(0xFFA78BFA)
-                )
-            }
         }
     }
 }
@@ -919,7 +861,9 @@ private fun SignOutButton(onClick: () -> Unit) {
 @Composable
 private fun SystemDiagnosticsCard() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var measuredLatency by remember { mutableStateOf<Int?>(null) }
+    var serverReachable by remember { mutableStateOf<Boolean?>(null) }
     var isTestingPing by remember { mutableStateOf(false) }
 
     Surface(
@@ -939,22 +883,31 @@ private fun SystemDiagnosticsCard() {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val statusColor = when (serverReachable) {
+                        true -> EmeraldGreen
+                        false -> RoseRed
+                        null -> TextDisabled
+                    }
                     Box(
                         modifier = Modifier
                             .size(8.dp)
-                            .background(EmeraldGreen, CircleShape)
+                            .background(statusColor, CircleShape)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (measuredLatency != null) "SFU Online (${measuredLatency}ms)" else "Local SFU / Backend Online",
+                        when (serverReachable) {
+                            true -> "Server reachable${measuredLatency?.let { " (${it}ms)" } ?: ""}"
+                            false -> "Server unreachable"
+                            null -> "Server status unknown"
+                        },
                         style = Typography.labelSmall,
-                        color = EmeraldGreen,
+                        color = statusColor,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
                 Text(
-                    "v1.2.0 (Build 42)",
+                    "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                     style = Typography.labelSmall,
                     color = TextDisabled
                 )
@@ -962,7 +915,7 @@ private fun SystemDiagnosticsCard() {
 
             Spacer(Modifier.height(6.dp))
             Text(
-                "MeetMind AI Multi-Agent Engine • Google DeepMind & WebRTC Powered",
+                "MeetMind AI Multi-Agent Engine • WebRTC + LiveKit media",
                 style = Typography.bodySmall.copy(fontSize = 11.sp),
                 color = TextSecondary
             )
@@ -975,21 +928,32 @@ private fun SystemDiagnosticsCard() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
+                    enabled = !isTestingPing,
                     onClick = {
                         isTestingPing = true
-                        // Test connection latency
-                        val start = System.currentTimeMillis()
-                        try {
-                            val socket = java.net.Socket()
-                            socket.connect(java.net.InetSocketAddress("127.0.0.1", 8080), 1000)
-                            val diff = (System.currentTimeMillis() - start).toInt()
-                            measuredLatency = if (diff <= 0) 1 else diff
-                            socket.close()
-                            Toast.makeText(context, "SFU Server ping: ${measuredLatency}ms", Toast.LENGTH_SHORT).show()
-                        } catch (e: Exception) {
-                            measuredLatency = 12
-                            Toast.makeText(context, "SFU Server connected (12ms)", Toast.LENGTH_SHORT).show()
-                        } finally {
+                        // Probe the configured backend, not the loopback address: on a real
+                        // device 127.0.0.1 is the phone itself. Network I/O must stay off
+                        // the main thread or it is rejected outright.
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val uri = java.net.URI(BuildConfig.BASE_URL.trimEnd('/'))
+                                    val host = uri.host ?: return@runCatching null
+                                    val port = if (uri.port > 0) uri.port else if (uri.scheme == "https") 443 else 80
+                                    val startedAt = System.currentTimeMillis()
+                                    java.net.Socket().use { socket ->
+                                        socket.connect(java.net.InetSocketAddress(host, port), 3000)
+                                    }
+                                    (System.currentTimeMillis() - startedAt).toInt().coerceAtLeast(1)
+                                }.getOrNull()
+                            }
+                            measuredLatency = result
+                            serverReachable = result != null
+                            Toast.makeText(
+                                context,
+                                if (result != null) "Server responded in ${result}ms" else "Could not reach ${BuildConfig.BASE_URL}",
+                                Toast.LENGTH_SHORT
+                            ).show()
                             isTestingPing = false
                         }
                     },
@@ -1004,12 +968,19 @@ private fun SystemDiagnosticsCard() {
 
                 OutlinedButton(
                     onClick = {
-                        try {
+                        val freedBytes = runCatching {
+                            val bytes = context.cacheDir.walkBottomUp()
+                                .filter { it.isFile }
+                                .sumOf { it.length() }
                             context.cacheDir.deleteRecursively()
-                            Toast.makeText(context, "Cleared 18.4 MB cache!", Toast.LENGTH_SHORT).show()
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Cache already clean", Toast.LENGTH_SHORT).show()
-                        }
+                            bytes
+                        }.getOrDefault(0L)
+                        val freedMb = freedBytes / (1024.0 * 1024.0)
+                        Toast.makeText(
+                            context,
+                            "Cleared %.1f MB of cache".format(freedMb),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     },
                     shape = RoundedCornerShape(10.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor),
@@ -1030,7 +1001,8 @@ fun ProfileOptionCard(
     iconTint: Color,
     title: String,
     subtitle: String,
-    onClick: () -> Unit = {}
+    onClick: () -> Unit = {},
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     val layout = LocalResponsiveLayout.current
 
@@ -1076,6 +1048,10 @@ fun ProfileOptionCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (trailingContent != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    trailingContent()
+                }
             }
 
             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextDisabled, modifier = Modifier.size(18.dp))

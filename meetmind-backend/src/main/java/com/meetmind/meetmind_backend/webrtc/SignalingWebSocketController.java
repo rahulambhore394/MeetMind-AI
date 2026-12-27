@@ -102,8 +102,11 @@ public class SignalingWebSocketController {
                     );
                 }
             }
-            // Also broadcast JOIN room-wide so any peer subscribed receives it with zero delay
-            messagingTemplate.convertAndSend("/topic/meetings/" + meetingId + "/signaling", message);
+            // Do NOT broadcast JOIN on the topic: that delivers the JOIN back to the
+            // sender and to every peer on both the topic and their private queue,
+            // producing duplicate peer connections. Existing peers already received it
+            // on their private queue above; the joining client learns about them via
+            // PEER_LIST.
 
         } else if ("LEAVE".equalsIgnoreCase(message.getType())) {
             if (signalingService.evictPresence(meetingId, user.getId(), sessionId)) {
@@ -172,8 +175,9 @@ public class SignalingWebSocketController {
                         message
                 );
             }
-            // Broadcast on /topic as well: clients filter by receiverId, ensuring 100% delivery across STOMP brokers
-            messagingTemplate.convertAndSend("/topic/meetings/" + meetingId + "/signaling", message);
+            // Direct messages (OFFER/ANSWER/ICE_CANDIDATE) are delivered ONLY to the
+            // receiver's private queue. Broadcasting them on the topic as well causes
+            // duplicate SDP/ICE delivery and cross-peer noise.
         } else {
             // Broadcast room-wide signaling messages (e.g. MEDIA_UPDATE, SCREEN_SHARE_STOPPED) to all meeting participants
             messagingTemplate.convertAndSend("/topic/meetings/" + meetingId + "/signaling", message);

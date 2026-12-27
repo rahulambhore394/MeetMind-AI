@@ -41,6 +41,8 @@ import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.Meeting
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingStatus
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 
 enum class MeetingScopeFilter {
     ALL,
@@ -819,6 +821,7 @@ fun MeetingItemCard(meeting: Meeting, onClick: () -> Unit) {
 /**
  * Enhanced Meeting Card with timing breakdown, role chip, native share trigger, and contextual actions.
  */
+@OptIn(Beta::class)
 @Composable
 fun EnhancedMeetingItemCard(
     meeting: Meeting,
@@ -921,10 +924,29 @@ fun EnhancedMeetingItemCard(
                             else -> meeting.status.name
                         }
 
-                        StatusChip(
-                            text = statusLabel,
-                            color = statusColor
-                        )
+                        if (isLive) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Pre-built SDK BarVisualizer wave for active live meeting
+                                BarVisualizer(
+                                    amplitudes = floatArrayOf(0.4f, 0.9f, 0.6f, 0.85f),
+                                    modifier = Modifier.width(18.dp).height(12.dp),
+                                    barWidth = 2.dp,
+                                    minHeight = 3f,
+                                    maxHeight = 12f,
+                                    brush = androidx.compose.ui.graphics.SolidColor(EmeraldGreen)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                StatusChip(
+                                    text = statusLabel,
+                                    color = statusColor
+                                )
+                            }
+                        } else {
+                            StatusChip(
+                                text = statusLabel,
+                                color = statusColor
+                            )
+                        }
                     }
                 }
 

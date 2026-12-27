@@ -38,7 +38,9 @@ class LiveMeetingViewModelTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         every { repository.events } returns eventsFlow
+        every { repository.sfuDataMessages } returns null
         every { meetingWebSocketManager.aiProxySpeech } returns aiProxySpeechFlow
+        every { meetingWebSocketManager.events } returns MutableSharedFlow()
         viewModel = LiveMeetingViewModel(
             meetingCallRepository = repository,
             meetingRepository = meetingRepository,

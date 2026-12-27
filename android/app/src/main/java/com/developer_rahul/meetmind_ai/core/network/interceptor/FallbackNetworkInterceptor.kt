@@ -43,8 +43,8 @@ class FallbackNetworkInterceptor : Interceptor {
             Log.w("FallbackNetwork", "Primary host $originalHost failed: ${e.message}")
         }
 
-        // 3. Fallback candidates: 10.232.5.113 (Wi-Fi), 127.0.0.1 (USB adb reverse), 10.0.2.2 (Emulator)
-        val fallbackHosts = listOf("10.232.5.113", "127.0.0.1", "10.0.2.2")
+        // 3. Fallback candidates: 10.70.42.82 (Wi-Fi), 127.0.0.1 (USB adb reverse), 10.0.2.2 (Emulator)
+        val fallbackHosts = listOf("10.70.42.82", "127.0.0.1", "10.0.2.2")
             .filter { it != originalHost }
 
         for (fallbackHost in fallbackHosts) {

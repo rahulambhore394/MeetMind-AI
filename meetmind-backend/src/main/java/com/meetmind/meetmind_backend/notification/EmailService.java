@@ -34,6 +34,12 @@ public class EmailService {
     @Value("${mail.replyto.address:noreply@meetmind.ai}")
     private String configuredReplyToAddress;
 
+    @Value("${meetmind.public-host:}")
+    private String configuredPublicHost;
+
+    @Value("${server.port:8080}")
+    private int serverPort;
+
     private final java.util.concurrent.ExecutorService emailExecutor = java.util.concurrent.Executors
             .newFixedThreadPool(5);
 
@@ -92,8 +98,9 @@ public class EmailService {
                 ? scheduledAt.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy 'at' hh:mm a"))
                 : "Now / Live Meeting";
 
-        String inviteUrl = "https://meetmind-backend-s3yy.onrender.com/invite/" + safeMeetingCode;
-        String appDownloadUrl = "https://meetmind-backend-s3yy.onrender.com/download";
+        String baseUrl = resolvePublicBaseUrl();
+        String inviteUrl = baseUrl + "/invite/" + safeMeetingCode;
+        String appDownloadUrl = baseUrl + "/download";
         String webJoinUrl = "https://meetmind-ai.vercel.app/join?code=" + safeMeetingCode;
 
         String subject = "Meeting Invitation: " + rawMeetingTitle + " - MeetMind AI";
@@ -248,7 +255,9 @@ public class EmailService {
 
                 helper.setFrom(fromAddress, fromName);
 
-                String replyToAddress = (configuredReplyToAddress != null && !configuredReplyToAddress.isBlank())
+                String replyToAddress = (configuredReplyToAddress != null
+                        && !configuredReplyToAddress.isBlank()
+                        && !configuredReplyToAddress.equalsIgnoreCase("noreply@meetmind.ai"))
                         ? configuredReplyToAddress
                         : fromAddress;
 
@@ -262,7 +271,6 @@ public class EmailService {
 
                 // Anti-spam Headers
                 message.setHeader("X-Mailer", "MeetMind AI Notification Engine");
-                message.setHeader("Auto-Submitted", "auto-generated");
                 message.setHeader("X-Auto-Response-Suppress", "OOF, AutoReply");
 
                 mailSender.send(message);
@@ -273,5 +281,15 @@ public class EmailService {
         } else {
             log.warn("JavaMailSender is NOT configured. Skipping SMTP dispatch for {}.", recipientEmail);
         }
+    }
+
+    private String resolvePublicBaseUrl() {
+        if (configuredPublicHost != null && !configuredPublicHost.isBlank()) {
+            String host = configuredPublicHost.trim();
+            if (!"localhost".equalsIgnoreCase(host) && !"127.0.0.1".equals(host)) {
+                return "http://" + host + ":" + serverPort;
+            }
+        }
+        return "https://meetmind-backend-s3yy.onrender.com";
     }
 }

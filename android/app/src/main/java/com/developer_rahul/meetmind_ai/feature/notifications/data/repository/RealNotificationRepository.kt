@@ -7,7 +7,9 @@ import com.developer_rahul.meetmind_ai.core.network.websocket.MeetingWebSocketMa
 import com.developer_rahul.meetmind_ai.core.notifications.MeetMindNotificationManager
 import com.developer_rahul.meetmind_ai.feature.notifications.data.remote.NotificationApiService
 import com.developer_rahul.meetmind_ai.feature.notifications.data.remote.dto.NotificationDto
+import com.developer_rahul.meetmind_ai.feature.notifications.data.remote.dto.NotificationPreferencesDto
 import com.developer_rahul.meetmind_ai.feature.notifications.domain.model.Notification
+import com.developer_rahul.meetmind_ai.feature.notifications.domain.model.NotificationPreferences
 import com.developer_rahul.meetmind_ai.feature.notifications.domain.repository.NotificationRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -140,6 +142,24 @@ class RealNotificationRepository(
             body.put("fcmToken", fcmToken)
             apiService.unregisterDevice(body)
             NetworkResult.Success(Unit)
+        } catch (e: Exception) {
+            NetworkResult.Error(ErrorMapper.mapToMeetMindError(e))
+        }
+    }
+
+    override suspend fun getPreferences(): NetworkResult<NotificationPreferences> {
+        return try {
+            val dto: NotificationPreferencesDto = apiService.getPreferences()
+            NetworkResult.Success(dto.toDomain())
+        } catch (e: Exception) {
+            NetworkResult.Error(ErrorMapper.mapToMeetMindError(e))
+        }
+    }
+
+    override suspend fun updatePreferences(preferences: NotificationPreferences): NetworkResult<NotificationPreferences> {
+        return try {
+            val dto = apiService.updatePreferences(NotificationPreferencesDto.fromDomain(preferences))
+            NetworkResult.Success(dto.toDomain())
         } catch (e: Exception) {
             NetworkResult.Error(ErrorMapper.mapToMeetMindError(e))
         }

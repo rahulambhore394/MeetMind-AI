@@ -41,7 +41,9 @@ class LiveMeetingParticipantVisibilityTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         every { meetingCallRepository.events } returns eventsFlow
+        every { meetingCallRepository.sfuDataMessages } returns null
         every { meetingWebSocketManager.aiProxySpeech } returns aiProxySpeechFlow
+        every { meetingWebSocketManager.events } returns MutableSharedFlow()
         viewModel = LiveMeetingViewModel(
             meetingCallRepository = meetingCallRepository,
             meetingRepository = meetingRepository,

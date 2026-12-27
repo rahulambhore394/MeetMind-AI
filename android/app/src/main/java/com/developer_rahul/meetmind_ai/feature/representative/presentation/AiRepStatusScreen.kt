@@ -15,8 +15,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.core.ui.provideAiRepStatusViewModelFactory
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, Beta::class)
 @Composable
 fun AiRepStatusScreen(
     meetingId: Long,
@@ -71,6 +74,22 @@ fun AiRepStatusScreen(
                             else -> AmberGold
                         }
                     )
+                    
+                    if (rep.status == "ACTIVE") {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        // Pre-built LiveKit Voice Assistant Visualizer for active AI Representative
+                        VoiceAssistantBarVisualizer(
+                            agentState = AgentState.LISTENING,
+                            audioTrackRef = null,
+                            modifier = Modifier
+                                .fillMaxWidth(0.5f)
+                                .height(32.dp),
+                            barCount = 7,
+                            brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(NeonCyan, ElectricIndigo, NeonCyan)
+                            )
+                        )
+                    }
                     
                     Spacer(modifier = Modifier.height(32.dp))
                     

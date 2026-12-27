@@ -18,6 +18,14 @@ import kotlinx.coroutines.flow.*
 class LiveKitMediaManager(
     private val context: Context
 ) {
+    init {
+        try {
+            LiveKit.init(context.applicationContext)
+        } catch (t: Throwable) {
+            Log.e("LiveKitManager", "Error initializing LiveKit in LiveKitMediaManager", t)
+        }
+    }
+
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var room: Room? = null
 
@@ -42,6 +50,12 @@ class LiveKitMediaManager(
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
+    private val _dataMessages = MutableSharedFlow<Pair<String, ByteArray>>(extraBufferCapacity = 64)
+    val dataMessages: SharedFlow<Pair<String, ByteArray>> = _dataMessages.asSharedFlow()
+
+    private val _participantDisconnected = MutableSharedFlow<Long>(extraBufferCapacity = 32)
+    val participantDisconnected: SharedFlow<Long> = _participantDisconnected.asSharedFlow()
+
     private val _error = MutableSharedFlow<String>()
     val error: SharedFlow<String> = _error.asSharedFlow()
 
@@ -55,7 +69,16 @@ class LiveKitMediaManager(
             try {
                 disconnect()
 
-                Log.d("LiveKitManager", "Connecting to LiveKit SFU: $url")
+                val resolvedUrl = run {
+                    val active = com.developer_rahul.meetmind_ai.core.network.interceptor.HostManager.activeHost
+                    if (active != null && (url.contains("127.0.0.1") || url.contains("localhost"))) {
+                        url.replace("127.0.0.1", active).replace("localhost", active)
+                    } else {
+                        url
+                    }
+                }
+
+                Log.d("LiveKitManager", "Connecting to LiveKit SFU: $resolvedUrl (original: $url)")
                 val newRoom = LiveKit.create(
                     appContext = context.applicationContext,
                     options = RoomOptions(adaptiveStream = true, dynacast = true)
@@ -67,9 +90,9 @@ class LiveKitMediaManager(
                     handleRoomEvent(event)
                 }.launchIn(scope)
 
-                kotlinx.coroutines.withTimeout(3000) {
+                kotlinx.coroutines.withTimeout(15000) {
                     newRoom.connect(
-                        url = url,
+                        url = resolvedUrl,
                         token = token,
                         options = ConnectOptions(autoSubscribe = true)
                     )
@@ -206,6 +229,24 @@ class LiveKitMediaManager(
                 _activeSpeakers.value = speakerIds
             }
 
+            is RoomEvent.ParticipantDisconnected -> {
+                val participant = event.participant
+                val userId = participant.identity?.value?.toLongOrNull() ?: participant.identity?.hashCode()?.toLong() ?: 0L
+                Log.i("LiveKitManager", "Remote participant disconnected from LiveKit SFU: userId=$userId")
+                if (userId != 0L) {
+                    val videoMap = _remoteVideoTracks.value.toMutableMap()
+                    videoMap.remove(userId)
+                    _remoteVideoTracks.value = videoMap
+
+                    val screenMap = _remoteScreenTracks.value.toMutableMap()
+                    screenMap.remove(userId)
+                    _remoteScreenTracks.value = screenMap
+
+                    _activeSpeakers.value = _activeSpeakers.value - userId
+                    _participantDisconnected.tryEmit(userId)
+                }
+            }
+
             is RoomEvent.Disconnected -> {
                 Log.w("LiveKitManager", "Disconnected from LiveKit SFU: ${event.reason}")
                 _isConnected.value = false
@@ -222,9 +263,29 @@ class LiveKitMediaManager(
                 _isConnected.value = true
             }
 
+            is RoomEvent.DataReceived -> {
+                val participantId = event.participant?.identity?.value ?: "unknown"
+                _dataMessages.tryEmit(participantId to event.data)
+                Log.d("LiveKitManager", "Data received from $participantId: ${event.data.size} bytes")
+            }
+
             else -> {
                 // TrackMuted, TrackUnmuted, etc.
             }
+        }
+    }
+
+    suspend fun publishData(data: ByteArray, reliable: Boolean = true) {
+        try {
+            val reliability = if (reliable) {
+                io.livekit.android.room.track.DataPublishReliability.RELIABLE
+            } else {
+                io.livekit.android.room.track.DataPublishReliability.LOSSY
+            }
+            room?.localParticipant?.publishData(data, reliability)
+            Log.d("LiveKitManager", "Published ${data.size} bytes over LiveKit Data Channel (reliable=$reliable)")
+        } catch (e: Exception) {
+            Log.e("LiveKitManager", "Failed to publish data: ${e.message}")
         }
     }
 

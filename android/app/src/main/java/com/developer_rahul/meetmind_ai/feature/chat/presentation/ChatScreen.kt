@@ -26,6 +26,9 @@ import com.developer_rahul.meetmind_ai.core.ui.components.MeetMindTextField
 import com.developer_rahul.meetmind_ai.feature.chat.domain.model.ChatMessage
 
 import com.developer_rahul.meetmind_ai.core.ui.provideChatViewModelFactory
+import com.developer_rahul.meetmind_ai.MeetMindApplication
+import io.livekit.android.compose.chat.rememberChat
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,12 +41,34 @@ fun ChatScreen(
     )
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val currentRoom by MeetMindApplication.instance.container.liveKitMediaManager.currentRoom.collectAsState()
+    val liveKitChat = currentRoom?.let { rememberChat(it) }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(meetingId) {
         val numId = meetingId.toLongOrNull() ?: -1L
         if (numId > 0L) {
             viewModel.updateMeetingId(numId)
         }
+    }
+
+    val displayMessages = remember(uiState.messages, liveKitChat?.messages?.value) {
+        val lkList = liveKitChat?.messages?.value ?: emptyList()
+        val mappedLk = lkList.mapIndexed { index, lkMsg ->
+            val isFromMe = lkMsg.participant?.identity?.value == currentRoom?.localParticipant?.identity?.value
+            ChatMessage(
+                id = -1000L - index,
+                meetingId = meetingId.toLongOrNull() ?: 0L,
+                senderId = 0L,
+                senderName = lkMsg.participant?.name ?: lkMsg.participant?.identity?.value ?: "Participant",
+                text = lkMsg.message,
+                timestamp = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(lkMsg.timestamp)),
+                isMe = isFromMe
+            )
+        }
+        val existingTexts = uiState.messages.map { it.text }.toSet()
+        val uniqueLk = mappedLk.filter { it.text !in existingTexts }
+        (uniqueLk + uiState.messages).sortedByDescending { it.id }
     }
 
     Scaffold(
@@ -86,7 +111,15 @@ fun ChatScreen(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Surface(
-                        onClick = viewModel::sendMessage,
+                        onClick = {
+                            val text = uiState.pendingMessage
+                            if (liveKitChat != null && text.isNotBlank()) {
+                                coroutineScope.launch {
+                                    try { liveKitChat.send(text) } catch (_: Exception) {}
+                                }
+                            }
+                            viewModel.sendMessage()
+                        },
                         enabled = uiState.pendingMessage.isNotBlank(),
                         shape = CircleShape,
                         color = if (uiState.pendingMessage.isNotBlank()) ElectricIndigo else GlassWhite,
@@ -100,7 +133,7 @@ fun ChatScreen(
             }
         }
     ) { padding ->
-        if (uiState.isLoading && uiState.messages.isEmpty()) {
+        if (uiState.isLoading && displayMessages.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = ElectricIndigo)
             }
@@ -119,11 +152,11 @@ fun ChatScreen(
                     }
                 }
 
-                items(uiState.messages, key = { it.id }) { chatMessage ->
+                items(displayMessages, key = { it.id }) { chatMessage ->
                     ChatBubble(chatMessage)
                 }
                 
-                if (uiState.messages.isEmpty() && !uiState.isLoading) {
+                if (displayMessages.isEmpty() && !uiState.isLoading) {
                     item {
                         Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                             Text("No messages yet. Say hello!", color = TextSecondary)

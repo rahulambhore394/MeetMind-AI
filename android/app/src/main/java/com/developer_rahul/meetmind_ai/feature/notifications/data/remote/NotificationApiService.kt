@@ -1,6 +1,7 @@
 package com.developer_rahul.meetmind_ai.feature.notifications.data.remote
 
 import com.developer_rahul.meetmind_ai.feature.notifications.data.remote.dto.NotificationDto
+import com.developer_rahul.meetmind_ai.feature.notifications.data.remote.dto.NotificationPreferencesDto
 import retrofit2.http.*
 
 interface NotificationApiService {
@@ -30,4 +31,10 @@ interface NotificationApiService {
 
     @POST("api/notifications/devices/unregister")
     suspend fun unregisterDevice(@Body body: Map<String, String>)
+
+    @GET("api/notifications/preferences")
+    suspend fun getPreferences(): NotificationPreferencesDto
+
+    @PATCH("api/notifications/preferences")
+    suspend fun updatePreferences(@Body body: NotificationPreferencesDto): NotificationPreferencesDto
 }

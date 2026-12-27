@@ -176,6 +176,39 @@ public class TestRedisConfig {
         });
 
         // Template basic methods Mock
+        // Script execution: the rate limiter evaluates its sliding window inside a Lua script, so a
+        // mock that only knows opsForZSet() would answer null and admit every request. The script
+        // arguments are (now, window, limit, member) against a single sorted-set key, which is
+        // exactly what this reproduces.
+        org.mockito.stubbing.Answer<Long> luaWindowAnswer = invocation -> {
+            List<String> keys = invocation.getArgument(1);
+            Object[] rawArgs = invocation.getArguments();
+            Object[] args;
+            if (rawArgs.length == 3 && rawArgs[2] instanceof Object[] nested) {
+                args = nested;
+            } else {
+                args = Arrays.copyOfRange(rawArgs, 2, rawArgs.length);
+            }
+            String key = keys.get(0);
+            double now = Double.parseDouble(String.valueOf(args[0]));
+            double window = Double.parseDouble(String.valueOf(args[1]));
+            long limit = Long.parseLong(String.valueOf(args[2]));
+            String member = String.valueOf(args[3]);
+
+            Map<String, Double> map = zsetMap.computeIfAbsent(key, k -> new HashMap<>());
+            map.entrySet().removeIf(e -> e.getValue() <= now - window);
+            if (map.size() >= limit) {
+                return 0L;
+            }
+            map.put(member, now);
+            return 1L;
+        };
+
+        when(template.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(Object[].class))).thenAnswer(luaWindowAnswer);
+        when(template.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any(), any(), any())).thenAnswer(luaWindowAnswer);
+
         when(template.expire(anyString(), anyLong(), any())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0);
             long seconds = invocation.getArgument(1);

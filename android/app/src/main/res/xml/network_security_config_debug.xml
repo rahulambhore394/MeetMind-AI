@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only network policy.
+
+  Keeps cleartext enabled so the app can talk to a local Spring Boot backend
+  (10.0.2.2:8080 from the emulator, or a LAN IP from a physical device).
+  This file is only referenced by the debug build type.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

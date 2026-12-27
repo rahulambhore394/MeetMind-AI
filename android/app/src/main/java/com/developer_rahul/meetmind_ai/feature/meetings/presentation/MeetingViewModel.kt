@@ -150,12 +150,16 @@ class MeetingViewModel(
                     state.copy(selectedMeeting = state.selectedMeeting.copy(status = MeetingStatus.LIVE))
                 }
                 is MeetingRealtimeEvent.MeetingEnded -> {
-                    if (state.localRecordingState.status == RecordingStatus.RECORDING) {
-                        recordingManager.stopRecording()
+                    if (state.localRecordingState.status == RecordingStatus.RECORDING ||
+                        state.localRecordingState.status == RecordingStatus.PAUSED
+                    ) {
+                        stopRecording(event.meetingId)
                     }
                     state.copy(selectedMeeting = state.selectedMeeting.copy(status = MeetingStatus.ENDED))
                 }
                 is MeetingRealtimeEvent.ParticipantJoined -> {
+                    val isAiProxy = event.userName.contains("(AI Proxy)", ignoreCase = true)
+                    val resolvedRole = if (isAiProxy) ParticipantRole.AUTOMATED_AGENT else ParticipantRole.PARTICIPANT
                     val alreadyInList = state.participants.any { it.userId == event.userId }
                     if (!alreadyInList) {
                         val newParticipant = Participant(
@@ -163,13 +167,19 @@ class MeetingViewModel(
                             userId = event.userId,
                             name = event.userName,
                             email = "",
-                            role = ParticipantRole.PARTICIPANT,
+                            role = resolvedRole,
                             status = ParticipantStatus.JOINED
                         )
                         state.copy(participants = state.participants + newParticipant)
                     } else {
-                        state.copy(participants = state.participants.map { 
-                            if (it.userId == event.userId) it.copy(status = ParticipantStatus.JOINED) else it 
+                        state.copy(participants = state.participants.map {
+                            if (it.userId == event.userId) {
+                                it.copy(
+                                    status = ParticipantStatus.JOINED,
+                                    role = if (isAiProxy) ParticipantRole.AUTOMATED_AGENT else it.role,
+                                    name = if (isAiProxy) event.userName else it.name
+                                )
+                            } else it
                         })
                     }
                 }
@@ -386,27 +396,28 @@ class MeetingViewModel(
     }
 
     fun stopRecording(meetingId: Long, recordingId: Long? = null) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(actionInProgress = true, isRecording = false) }
+        _uiState.update { it.copy(actionInProgress = true, isRecording = false) }
 
-            // Snapshot localUri BEFORE stopping — the manager preserves it in COMPLETED state
-            val localUriBeforeStop = recordingManager.state.value.localUri
-            recordingManager.stopRecording()
-            // After stop, localUri is also kept in COMPLETED state as a safety net
-            val localUri = localUriBeforeStop ?: recordingManager.state.value.localUri
+        // Snapshot localUri BEFORE stopping — the manager preserves it in COMPLETED state
+        val localUriBeforeStop = recordingManager.state.value.localUri
+        recordingManager.stopRecording()
+        // After stop, localUri is also kept in COMPLETED state as a safety net
+        val localUri = localUriBeforeStop ?: recordingManager.state.value.localUri
 
-            android.util.Log.d("MeetingViewModel", "stopRecording: localUri=$localUri")
+        android.util.Log.d("MeetingViewModel", "stopRecording: localUri=$localUri")
 
-            val targetRecordingId = recordingId
-                ?: _uiState.value.recordings.find { it.status == "STARTED" }?.id
-                ?: _uiState.value.recordings.lastOrNull()?.id
+        val targetRecordingId = recordingId
+            ?: _uiState.value.recordings.find { it.status == "STARTED" }?.id
+            ?: _uiState.value.recordings.lastOrNull()?.id
 
-            if (targetRecordingId == null || targetRecordingId <= 0L) {
-                _uiState.update { it.copy(actionInProgress = false) }
-                android.util.Log.w("MeetingViewModel", "No target recording ID found; skipping backend stop")
-                return@launch
-            }
+        if (targetRecordingId == null || targetRecordingId <= 0L) {
+            _uiState.update { it.copy(actionInProgress = false) }
+            android.util.Log.w("MeetingViewModel", "No target recording ID found; skipping backend stop")
+            return
+        }
 
+        // Run on a non-cancellable IO scope so leaving/ending the meeting never aborts the upload enqueue
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             when (val result = recordingRepository.stopRecording(meetingId, targetRecordingId)) {
                 is NetworkResult.Success -> {
                     val updatedRecording = result.data
@@ -418,26 +429,32 @@ class MeetingViewModel(
                             }
                         )
                     }
-                    if (localUri != null) {
-                        val file = java.io.File(localUri)
-                        if (file.exists() && file.length() > 0) {
-                            android.util.Log.d("MeetingViewModel", "Enqueuing upload: $localUri (${file.length()} bytes)")
-                            recordingUploadManager.startUpload(meetingId, targetRecordingId, localUri)
-                            observeUploadProgress(targetRecordingId)
-                        } else {
-                            android.util.Log.e("MeetingViewModel", "Recording file missing or empty: $localUri")
-                        }
-                    } else {
-                        android.util.Log.e("MeetingViewModel", "localUri is null — recording was not captured locally")
-                    }
+                    enqueueRecordingUploadIfPresent(meetingId, targetRecordingId, localUri)
                 }
                 is NetworkResult.Error -> {
                     _uiState.update { it.copy(actionInProgress = false, error = result.error.message) }
+                    // If backend stop failed because it was already transitioned to PROCESSING, still enqueue upload
+                    enqueueRecordingUploadIfPresent(meetingId, targetRecordingId, localUri)
                 }
                 else -> {
                     _uiState.update { it.copy(actionInProgress = false) }
                 }
             }
+        }
+    }
+
+    private fun enqueueRecordingUploadIfPresent(meetingId: Long, targetRecordingId: Long, localUri: String?) {
+        if (localUri != null) {
+            val file = java.io.File(localUri)
+            if (file.exists() && file.length() > 0) {
+                android.util.Log.d("MeetingViewModel", "Enqueuing upload: $localUri (${file.length()} bytes)")
+                recordingUploadManager.startUpload(meetingId, targetRecordingId, localUri)
+                observeUploadProgress(targetRecordingId)
+            } else {
+                android.util.Log.e("MeetingViewModel", "Recording file missing or empty: $localUri")
+            }
+        } else {
+            android.util.Log.e("MeetingViewModel", "localUri is null — recording was not captured locally")
         }
     }
 
@@ -463,6 +480,10 @@ class MeetingViewModel(
     fun resetRecordingState() {
         recordingManager.reset()
         _uiState.update { it.copy(isRecording = false, localRecordingState = com.developer_rahul.meetmind_ai.feature.recording.domain.model.RecordingState()) }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(error = null) }
     }
 
     fun createMeeting(title: String, description: String, scheduledAt: String, invitedEmails: List<String>? = null) {
@@ -517,6 +538,11 @@ class MeetingViewModel(
     }
 
     fun endMeeting(meetingId: Long) {
+        if (_uiState.value.localRecordingState.status == RecordingStatus.RECORDING ||
+            _uiState.value.localRecordingState.status == RecordingStatus.PAUSED
+        ) {
+            stopRecording(meetingId)
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(actionInProgress = true) }
             when (val result = meetingRepository.endMeeting(meetingId)) {
@@ -661,9 +687,11 @@ class MeetingViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(actionInProgress = true) }
             
-            // Stop recording if active
-            if (_uiState.value.localRecordingState.status == RecordingStatus.RECORDING) {
-                recordingManager.stopRecording()
+            // Stop & upload recording if active
+            if (_uiState.value.localRecordingState.status == RecordingStatus.RECORDING ||
+                _uiState.value.localRecordingState.status == RecordingStatus.PAUSED
+            ) {
+                stopRecording(meetingId)
             }
 
             when (val result = meetingRepository.leaveMeeting(meetingId)) {

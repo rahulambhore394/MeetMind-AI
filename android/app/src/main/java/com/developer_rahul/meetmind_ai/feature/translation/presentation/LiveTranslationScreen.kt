@@ -19,8 +19,11 @@ import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.components.MeetMindCard
 import com.developer_rahul.meetmind_ai.core.ui.provideLiveTranslationViewModelFactory
 import com.developer_rahul.meetmind_ai.feature.translation.domain.model.Subtitle
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, Beta::class)
 @Composable
 fun LiveTranslationScreen(
     meetingId: String,
@@ -65,6 +68,20 @@ fun LiveTranslationScreen(
                     Spacer(Modifier.width(16.dp))
                     LanguageSelector(lang = uiState.selectedTargetLanguage)
                 }
+                
+                // Pre-built SDK Voice Visualizer for live speech translation stream
+                VoiceAssistantBarVisualizer(
+                    agentState = AgentState.LISTENING,
+                    audioTrackRef = null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .padding(horizontal = 24.dp, vertical = 2.dp),
+                    barCount = 9,
+                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(NeonCyan, ElectricIndigo, NeonCyan)
+                    )
+                )
             }
 
             if (subtitles.isEmpty()) {

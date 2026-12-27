@@ -33,6 +33,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.BarVisualizer
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -312,6 +316,7 @@ private fun OnboardingPageContent(
 // Interactive Feature Visual Mockup Cards
 // -------------------------------------------------------------
 
+@OptIn(Beta::class)
 @Composable
 private fun WebRtcMockupCard(isCompact: Boolean) {
     Surface(
@@ -414,8 +419,16 @@ private fun WebRtcMockupCard(isCompact: Boolean) {
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Mic, null, tint = Color.White, modifier = Modifier.size(10.dp))
-                                Spacer(modifier = Modifier.width(2.dp))
+                                // Pre-built LiveKit SDK BarVisualizer for speaking wave
+                                BarVisualizer(
+                                    amplitudes = floatArrayOf(0.3f, 0.8f, 0.5f, 0.9f),
+                                    modifier = Modifier.width(14.dp).height(10.dp),
+                                    barWidth = 2.dp,
+                                    minHeight = 2f,
+                                    maxHeight = 10f,
+                                    brush = androidx.compose.ui.graphics.SolidColor(Color.White)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text("Speaking", style = Typography.labelSmall.copy(fontSize = 9.sp), color = Color.White)
                             }
                         }
@@ -663,6 +676,7 @@ private fun IntelligenceMockupCard(isCompact: Boolean) {
     }
 }
 
+@OptIn(Beta::class)
 @Composable
 private fun AiRepMockupCard(isCompact: Boolean) {
     Surface(
@@ -764,6 +778,21 @@ private fun AiRepMockupCard(isCompact: Boolean) {
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            // Pre-built LiveKit SDK Voice Assistant Visualizer for autonomous voice proxy
+            VoiceAssistantBarVisualizer(
+                agentState = AgentState.SPEAKING,
+                audioTrackRef = null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .padding(horizontal = 12.dp),
+                barCount = 9,
+                brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    listOf(NeonCyan, PurpleViolet, NeonCyan)
+                )
+            )
         }
     }
 }

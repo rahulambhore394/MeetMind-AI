@@ -19,8 +19,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,7 +36,9 @@ public class AiRepresentativeService {
     private final RepresentativeReportService reportService;
     private final ApplicationEventPublisher eventPublisher;
     private final SimpMessagingTemplate messagingTemplate;
+    private final com.meetmind.meetmind_backend.websocket.MeetingEventPublisher meetingEventPublisher;
     private final ObjectMapper objectMapper;
+    private final com.meetmind.meetmind_backend.recording.storage.RecordingStorage recordingStorage;
 
     public AiRepresentativeService(
             AiRepresentativeRepository representativeRepository,
@@ -48,7 +48,9 @@ public class AiRepresentativeService {
             RepresentativeReportService reportService,
             ApplicationEventPublisher eventPublisher,
             SimpMessagingTemplate messagingTemplate,
-            ObjectMapper objectMapper
+            com.meetmind.meetmind_backend.websocket.MeetingEventPublisher meetingEventPublisher,
+            ObjectMapper objectMapper,
+            com.meetmind.meetmind_backend.recording.storage.RecordingStorage recordingStorage
     ) {
         this.representativeRepository = representativeRepository;
         this.meetingRepository = meetingRepository;
@@ -57,7 +59,9 @@ public class AiRepresentativeService {
         this.reportService = reportService;
         this.eventPublisher = eventPublisher;
         this.messagingTemplate = messagingTemplate;
+        this.meetingEventPublisher = meetingEventPublisher;
         this.objectMapper = objectMapper;
+        this.recordingStorage = recordingStorage;
     }
 
     @Transactional
@@ -96,7 +100,9 @@ public class AiRepresentativeService {
         rep.setMeetingId(meetingId);
         rep.setOwnerId(owner.getId());
         if (rep.getStatus() == null || rep.getStatus() == RepresentativeStatus.COMPLETED || rep.getStatus() == RepresentativeStatus.CANCELLED) {
-            rep.setStatus(isLiveMeeting ? RepresentativeStatus.ACTIVE : RepresentativeStatus.SCHEDULED);
+            // Always start in SCHEDULED: activation (automated participant + disclosure) happens
+            // exactly once through activateForMeeting below or the meeting-started event.
+            rep.setStatus(RepresentativeStatus.SCHEDULED);
         }
         rep.setMonitoredTopicsJson(toJson(monitoredTopics));
         rep.setMonitoredQuestionsJson(toJson(monitoredQuestions));
@@ -114,6 +120,8 @@ public class AiRepresentativeService {
         rep = representativeRepository.save(rep);
         if (isLiveMeeting) {
             activateForMeeting(meetingId);
+            // Re-read so callers see the post-activation state.
+            rep = representativeRepository.findById(rep.getId()).orElse(rep);
         }
         log.info("AiRepresentativeService: Created/updated representative {} for owner {} in meeting {} (status={}, avatarPresent={}, qaCount={})",
                 rep.getId(), owner.getId(), meetingId, rep.getStatus(), rep.getAvatarUrl() != null, predefinedQa != null ? predefinedQa.size() : 0);
@@ -128,23 +136,11 @@ public class AiRepresentativeService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Media storage path cannot be empty");
         }
 
-        Path path = Path.of(mediaPath);
-        if (!Files.exists(path)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Media file does not exist on disk: " + mediaPath);
-        }
-
-        if (Files.isDirectory(path)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Media path points to a directory: " + mediaPath);
-        }
-
-        try {
-            if (Files.size(path) == 0) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Media file is empty (0 bytes): " + mediaPath);
-            }
-        } catch (ResponseStatusException rse) {
-            throw rse;
-        } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot validate media file: " + e.getMessage());
+        // Only a reference the storage backend owns is accepted: an arbitrary host path is never
+        // resolved, and the response does not reveal whether some other file exists.
+        if (!recordingStorage.exists(mediaPath)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Media path must reference a recording stored by this service");
         }
 
         rep.setMediaStoragePath(mediaPath);
@@ -185,8 +181,9 @@ public class AiRepresentativeService {
                                 return mp;
                             });
                     agentPart.setRole(ParticipantRole.AUTOMATED_AGENT);
-                    agentPart.setStatus(ParticipantStatus.ACCEPTED);
+                    agentPart.setStatus(ParticipantStatus.JOINED);
                     agentPart.setJoinedAt(LocalDateTime.now());
+                    agentPart.setLeftAt(null);
                     participantRepository.save(agentPart);
                 }
 
@@ -194,6 +191,18 @@ public class AiRepresentativeService {
                 rep.setStartedAt(LocalDateTime.now());
                 rep = representativeRepository.save(rep);
                 activated.add(rep);
+
+                // Notify connected meeting participants in real time that the AI Proxy joined
+                meetingEventPublisher.publish(
+                        meetingId,
+                        new com.meetmind.meetmind_backend.websocket.MeetingEvent(
+                                com.meetmind.meetmind_backend.websocket.MeetingEventType.PARTICIPANT_JOINED,
+                                meetingId,
+                                rep.getOwnerId(),
+                                ownerName + " (AI Proxy)",
+                                ownerName + "'s AI Representative joined the meeting"
+                        )
+                );
 
                 // Broadcast visible disclosure
                 String disclosureText = "DISCLOSURE: Automated AI Representative for " + ownerName + " has joined the meeting.";

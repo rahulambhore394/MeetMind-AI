@@ -3,8 +3,10 @@ package com.developer_rahul.meetmind_ai.feature.translation.presentation
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.developer_rahul.meetmind_ai.MeetMindApplication
 import com.developer_rahul.meetmind_ai.core.media.speech.LiveSpeechProvider
 import com.developer_rahul.meetmind_ai.core.media.tts.TextToSpeechManager
+import com.developer_rahul.meetmind_ai.core.preferences.MeetMindPreferences
 import com.developer_rahul.meetmind_ai.feature.translation.domain.model.Subtitle
 import com.developer_rahul.meetmind_ai.feature.translation.domain.repository.LiveTranslationRepository
 import kotlinx.coroutines.Job
@@ -34,9 +36,44 @@ class LiveTranslationViewModel(
     val subtitles = _subtitles.asStateFlow()
 
     private var speechJob: Job? = null
+    private var autoTranscriptionStarted = false
+    private var microphoneReady = false
+    private var useInCallAudioCapture = false
 
     init {
+        seedRecognitionLanguage()
         observeSubtitles()
+        viewModelScope.launch {
+            speechProvider.isVoiceDetected.collect { detected ->
+                _uiState.update { it.copy(isVoiceDetected = detected) }
+            }
+        }
+    }
+
+    /** "Primary Recognition Language" in Settings drives the recognizer locale. */
+    private fun seedRecognitionLanguage() {
+        val configured = MeetMindPreferences.getInstance(MeetMindApplication.instance)
+            .transcriptionLanguage.value
+        _uiState.update { it.copy(sourceLanguage = LiveSpeechProvider.toBcp47(configured)) }
+    }
+
+    /**
+     * Called once camera/mic permissions are granted. Honours "Auto-Enable Live
+     * Subtitles" from Settings, and never overrides a manual opt-out.
+     */
+    fun onMeetingAudioReady() {
+        microphoneReady = true
+        maybeAutoStartTranscription()
+    }
+
+    private fun maybeAutoStartTranscription() {
+        if (autoTranscriptionStarted || !microphoneReady || activeMeetingId <= 0L) return
+        autoTranscriptionStarted = true
+        if (_uiState.value.subtitlesEnabled) return
+        val autoEnabled = MeetMindPreferences.getInstance(MeetMindApplication.instance)
+            .autoTranscription.value
+        if (!autoEnabled) return
+        toggleSubtitles(true)
     }
 
     fun setCurrentUserName(name: String) {
@@ -67,6 +104,7 @@ class LiveTranslationViewModel(
                     translationRepository.setLanguagePreference(activeMeetingId, currentLang)
                 }
             }
+            maybeAutoStartTranscription()
         }
     }
 
@@ -75,9 +113,11 @@ class LiveTranslationViewModel(
             translationRepository.subtitles.collect { subtitle ->
                 if (subtitle.meetingId == activeMeetingId) {
                     _subtitles.update { current ->
-                        // Deduplicate if we already displayed an optimistic local "You" entry for this original text
-                        val filtered = current.filterNot { 
-                            it.speaker == "You" && it.originalText.equals(subtitle.originalText, ignoreCase = true) 
+                        val speakerName = currentUserName.ifBlank { "You" }
+                        // Deduplicate if we already displayed an optimistic local entry for this original text
+                        val filtered = current.filterNot {
+                            (it.speaker == "You" || it.speaker.equals(speakerName, ignoreCase = true)) &&
+                                it.originalText.equals(subtitle.originalText, ignoreCase = true)
                         }
                         val newList = filtered + subtitle
                         if (newList.size > 4) newList.takeLast(4) else newList
@@ -138,27 +178,9 @@ class LiveTranslationViewModel(
         val oldLang = _uiState.value.selectedTargetLanguage
         translationRepository.unsubscribeFromSubtitles(activeMeetingId, oldLang)
 
-        // If source language is still default English, adapt it to match user's selected regional language
-        val currentSource = _uiState.value.sourceLanguage
-        val newSourceLang = if (currentSource == "en-US" || currentSource == "en") {
-            when (languageCode.lowercase().take(2)) {
-                "mr" -> "mr-IN"
-                "hi" -> "hi-IN"
-                "gu" -> "gu-IN"
-                "es" -> "es-ES"
-                "fr" -> "fr-FR"
-                "de" -> "de-DE"
-                "ja" -> "ja-JP"
-                else -> currentSource
-            }
-        } else {
-            currentSource
-        }
-
         _uiState.update {
             it.copy(
                 selectedTargetLanguage = languageCode,
-                sourceLanguage = newSourceLang,
                 subtitlesEnabled = true,
                 audioTranslationEnabled = true,
                 error = null
@@ -179,9 +201,31 @@ class LiveTranslationViewModel(
         }
         speechJob?.cancel()
         speechJob = viewModelScope.launch {
-            Log.d(TAG, "Starting continuous live speech recognition in ${_uiState.value.sourceLanguage}")
+            Log.d(TAG, "Starting continuous live speech recognition in ${_uiState.value.sourceLanguage} (inCallAudio=$useInCallAudioCapture)")
             var consecutiveErrors = 0
             while (isActive && _uiState.value.subtitlesEnabled && !isAudioMuted) {
+                if (useInCallAudioCapture) {
+                    try {
+                        speechProvider.startAudioChunkCapture().collect { wavBytes ->
+                            if (!isActive || !_uiState.value.subtitlesEnabled || isAudioMuted) return@collect
+                            val speakerName = currentUserName.ifBlank { "You" }
+                            _uiState.update { it.copy(currentOriginalText = "Listening...", error = null) }
+                            translationRepository.sendLiveAudio(
+                                meetingId = activeMeetingId,
+                                wavBytes = wavBytes,
+                                sourceLanguage = _uiState.value.sourceLanguage,
+                                speaker = speakerName,
+                                targetLanguage = _uiState.value.selectedTargetLanguage
+                            )
+                            _uiState.update { it.copy(currentOriginalText = "") }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "In-call AudioRecord capture error: ${e.message}")
+                        delay(1000L)
+                    }
+                    continue
+                }
+
                 try {
                     speechProvider.startListening(_uiState.value.sourceLanguage).collect { result ->
                         when (result) {
@@ -191,7 +235,6 @@ class LiveTranslationViewModel(
                                 if (spoken.isNotEmpty()) {
                                     val speakerName = currentUserName.ifBlank { "You" }
                                     Log.d(TAG, "Spoken speech final ($speakerName): '$spoken'")
-                                    // Instantly show local speaking subtitle in the overlay
                                     val optimisticSubtitle = Subtitle(
                                         id = System.currentTimeMillis(),
                                         meetingId = activeMeetingId,
@@ -224,7 +267,10 @@ class LiveTranslationViewModel(
                             is LiveSpeechProvider.SpeechResult.Error -> {
                                 Log.d(TAG, "Speech recognition event: ${result.message} (transient=${result.isTransient})")
                                 consecutiveErrors++
-                                if (!result.isTransient) {
+                                if (result.isTransient) {
+                                    Log.i(TAG, "Switching to in-process AudioRecord capture for live call audio")
+                                    useInCallAudioCapture = true
+                                } else {
                                     _uiState.update { it.copy(error = result.message) }
                                 }
                             }
@@ -236,7 +282,7 @@ class LiveTranslationViewModel(
                 }
 
                 // Debounce between speech sessions, backing off smoothly if consecutive errors occur
-                if (_uiState.value.subtitlesEnabled && isActive && !isAudioMuted) {
+                if (_uiState.value.subtitlesEnabled && isActive && !isAudioMuted && !useInCallAudioCapture) {
                     val backoff = when {
                         consecutiveErrors > 5 -> 2500L
                         consecutiveErrors > 2 -> 1000L
@@ -268,6 +314,7 @@ data class LiveTranslationUiState(
     val sourceLanguage: String = "en-US",
     val selectedTargetLanguage: String = "mr",
     val currentOriginalText: String = "",
+    val isVoiceDetected: Boolean = false,
     val error: String? = null
 ) {
     val activeLanguageBadge: String

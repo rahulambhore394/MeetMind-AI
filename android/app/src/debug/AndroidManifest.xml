@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only manifest overlay.
+
+  Local cleartext join links (localhost / emulator loopback) are a developer
+  affordance and must never be registered by a release build: production denies
+  all cleartext traffic, so these handlers could only ever resolve to nothing.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="com.developer_rahul.meetmind_ai.MainActivity"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="http"
+                    android:host="localhost"
+                    android:port="8080"
+                    android:pathPrefix="/invite" />
+                <data
+                    android:scheme="http"
+                    android:host="10.0.2.2"
+                    android:port="8080"
+                    android:pathPrefix="/invite" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

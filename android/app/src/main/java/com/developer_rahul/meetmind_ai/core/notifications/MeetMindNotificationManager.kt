@@ -97,11 +97,7 @@ object MeetMindNotificationManager {
             }
         }
 
-        val channelId = when (notification.type) {
-            "MEETING_INVITATION", "MEETING_STARTED", "MEETING_REMINDER" -> CHANNEL_MEETINGS
-            "NEW_MESSAGE", "CHAT_MESSAGE_SENT" -> CHANNEL_CHAT
-            else -> CHANNEL_AI_INSIGHTS
-        }
+        val channelId = channelFor(notification.type)
 
         // Tap Intent
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -123,7 +119,7 @@ object MeetMindNotificationManager {
         val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(notification.title)
             .setContentText(notification.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
@@ -147,13 +143,20 @@ object MeetMindNotificationManager {
                 "Open Meeting"
             }
 
-            builder.addAction(R.mipmap.ic_launcher, actionTitle, pendingIntent)
+            builder.addAction(R.drawable.ic_notification, actionTitle, pendingIntent)
         }
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notificationId = if (notification.id > 0) notification.id.toInt() else (System.currentTimeMillis() % 100000).toInt()
         notificationManager.notify(notificationId, builder.build())
         Log.d(TAG, "Posted system notification: [${notification.type}] ${notification.title}")
+    }
+
+    /** Channel used for a given notification type; shared with the FCM delivery path. */
+    fun channelFor(type: String): String = when (type) {
+        "MEETING_INVITATION", "MEETING_STARTED", "MEETING_REMINDER" -> CHANNEL_MEETINGS
+        "NEW_MESSAGE", "CHAT_MESSAGE_SENT" -> CHANNEL_CHAT
+        else -> CHANNEL_AI_INSIGHTS
     }
 }
 

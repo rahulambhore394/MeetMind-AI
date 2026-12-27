@@ -19,6 +19,7 @@ import com.developer_rahul.meetmind_ai.feature.representative.presentation.AiRep
 import com.developer_rahul.meetmind_ai.feature.representative.presentation.RepresentativeReportViewModel
 import com.developer_rahul.meetmind_ai.feature.representative.presentation.AiRepDashboardViewModel
 import com.developer_rahul.meetmind_ai.feature.notifications.presentation.NotificationViewModel
+import com.developer_rahul.meetmind_ai.feature.settings.presentation.SettingsViewModel
 
 @Suppress("UNCHECKED_CAST")
 class BaseViewModelFactory(
@@ -115,6 +116,9 @@ class BaseViewModelFactory(
             }
             modelClass.isAssignableFrom(NotificationViewModel::class.java) -> {
                 NotificationViewModel(container.notificationRepository) as T
+            }
+            modelClass.isAssignableFrom(SettingsViewModel::class.java) -> {
+                SettingsViewModel(container.notificationRepository, container.appPreferences) as T
             }
             modelClass.isAssignableFrom(com.developer_rahul.meetmind_ai.feature.profile.presentation.ProfileViewModel::class.java) -> {
                 com.developer_rahul.meetmind_ai.feature.profile.presentation.ProfileViewModel(

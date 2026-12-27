@@ -52,9 +52,9 @@ public class ChatControllerIntegrationTest {
     }
 
     @Test
-    void getMessages_Unauthenticated_Returns403() throws Exception {
+    void getMessages_Unauthenticated_Returns401() throws Exception {
         mockMvc.perform(get("/api/meetings/100/messages"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

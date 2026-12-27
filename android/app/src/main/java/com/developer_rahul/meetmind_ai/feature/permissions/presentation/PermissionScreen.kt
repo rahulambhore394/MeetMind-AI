@@ -29,7 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.components.*
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 
+@OptIn(Beta::class)
 @Composable
 fun PermissionScreen(
     onContinue: () -> Unit
@@ -208,6 +211,7 @@ fun PermissionScreen(
     }
 }
 
+@OptIn(Beta::class)
 @Composable
 private fun PermissionItemCard(
     icon: ImageVector,
@@ -260,6 +264,18 @@ private fun PermissionItemCard(
                 }
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(description, style = Typography.bodySmall, color = TextSecondary, lineHeight = 16.sp)
+                if (title == "Microphone Access") {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    // Pre-built LiveKit SDK BarVisualizer for hardware audio reactivity
+                    BarVisualizer(
+                        amplitudes = floatArrayOf(0.2f, 0.6f, 0.9f, 0.4f, 0.8f, 0.5f),
+                        modifier = Modifier.width(36.dp).height(10.dp),
+                        barWidth = 2.dp,
+                        minHeight = 2f,
+                        maxHeight = 10f,
+                        brush = androidx.compose.ui.graphics.SolidColor(NeonCyan)
+                    )
+                }
             }
         }
     }

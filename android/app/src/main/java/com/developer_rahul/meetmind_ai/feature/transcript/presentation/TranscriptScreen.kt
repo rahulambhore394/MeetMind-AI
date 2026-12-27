@@ -35,9 +35,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.provideTranscriptViewModelFactory
 import com.developer_rahul.meetmind_ai.feature.transcript.domain.model.TranscriptSegment
+import com.developer_rahul.meetmind_ai.MeetMindApplication
+import io.livekit.android.compose.state.transcriptions.rememberTranscriptions
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, io.livekit.android.annotations.Beta::class)
 @Composable
 fun TranscriptScreen(
     meetingId: String,
@@ -50,14 +52,33 @@ fun TranscriptScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val uiState by viewModel.uiState.collectAsState()
+    val currentRoom by MeetMindApplication.instance.container.liveKitMediaManager.currentRoom.collectAsState()
+    val roomRef = currentRoom
+    val liveKitSegments = if (roomRef != null) rememberTranscriptions(passedRoom = roomRef) else emptyList()
+
+    val allSegments = remember(uiState.filteredSegments, liveKitSegments) {
+        val mappedLk = liveKitSegments.mapIndexed { idx, seg ->
+            TranscriptSegment(
+                id = -2000L - idx,
+                speaker = "Live Speaker",
+                time = java.text.SimpleDateFormat("mm:ss", java.util.Locale.getDefault()).format(java.util.Date(seg.firstReceivedTime)),
+                text = seg.text,
+                startMs = seg.firstReceivedTime
+            )
+        }
+        val existingTexts = uiState.filteredSegments.map { it.text }.toSet()
+        val newLk = mappedLk.filter { it.text !in existingTexts }
+        uiState.filteredSegments + newLk
+    }
+
     var isSearchActive by remember { mutableStateOf(false) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(uiState.filteredSegments.size) {
-        if (autoScrollEnabled && uiState.filteredSegments.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.filteredSegments.size - 1)
+    LaunchedEffect(allSegments.size) {
+        if (autoScrollEnabled && allSegments.isNotEmpty()) {
+            listState.animateScrollToItem(allSegments.size - 1)
         }
     }
 
@@ -265,7 +286,7 @@ fun TranscriptScreen(
                             }
                         }
                     }
-                } else if (uiState.isEmpty) {
+                } else if (uiState.isEmpty && allSegments.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                             Surface(
@@ -291,7 +312,7 @@ fun TranscriptScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(uiState.filteredSegments, key = { it.id }) { segment ->
+                        items(allSegments, key = { it.id }) { segment ->
                             TranscriptSegmentCard(
                                 segment = segment,
                                 searchQuery = uiState.searchQuery,
@@ -306,7 +327,7 @@ fun TranscriptScreen(
             }
 
             // Floating Auto-Scroll Toggle Button
-            if (uiState.filteredSegments.isNotEmpty()) {
+            if (allSegments.isNotEmpty()) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)

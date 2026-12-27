@@ -35,8 +35,10 @@ import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.core.ui.provideConfigureAiRepViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.util.ImageUtils
 import com.developer_rahul.meetmind_ai.feature.representative.domain.model.PredefinedQa
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
+import io.livekit.android.compose.state.AgentState
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, io.livekit.android.annotations.Beta::class)
 @Composable
 fun AiRepConfigScreen(
     meetingId: String = "",
@@ -50,8 +52,13 @@ fun AiRepConfigScreen(
     var step by remember { mutableIntStateOf(1) }
     val totalSteps = 3
 
+    LaunchedEffect(meetingId) {
+        viewModel.loadForMeeting(meetingId.toLongOrNull())
+    }
+
     LaunchedEffect(uiState.saveSuccess) {
         if (uiState.saveSuccess) {
+            viewModel.consumeSaveSuccess()
             onSuccess()
         }
     }
@@ -318,6 +325,7 @@ private fun SetupStepOne(uiState: ConfigureAiRepUiState, viewModel: ConfigureAiR
     }
 }
 
+@OptIn(io.livekit.android.annotations.Beta::class)
 @Composable
 private fun SetupStepTwo(uiState: ConfigureAiRepUiState, viewModel: ConfigureAiRepViewModel) {
     var newQuestion by remember { mutableStateOf("") }
@@ -347,6 +355,13 @@ private fun SetupStepTwo(uiState: ConfigureAiRepUiState, viewModel: ConfigureAiR
                     Icon(Icons.Default.RecordVoiceOver, null, tint = NeonCyan, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Add Predefined Talking Response", style = Typography.titleMedium, color = TextPrimary)
+                    Spacer(Modifier.weight(1f))
+                    VoiceAssistantBarVisualizer(
+                        agentState = AgentState.SPEAKING,
+                        audioTrackRef = null,
+                        modifier = Modifier.width(36.dp).height(14.dp),
+                        brush = androidx.compose.ui.graphics.SolidColor(NeonCyan)
+                    )
                 }
 
                 MeetMindTextField(

@@ -154,7 +154,7 @@ class AppContainer(context: Context) {
     }
 
     val liveTranslationRepository: LiveTranslationRepository by lazy {
-        RealLiveTranslationRepository(translationApiService, meetingWebSocketManager)
+        RealLiveTranslationRepository(translationApiService, meetingWebSocketManager, liveKitMediaManager)
     }
 
     val liveRepresentativeRepository: LiveRepresentativeRepository by lazy {

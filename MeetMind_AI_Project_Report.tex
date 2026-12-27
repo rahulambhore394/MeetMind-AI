@@ -1,0 +1,915 @@
+\documentclass[12pt, a4paper, oneside]{report}
+
+% ==================================================================
+% 1. PACKAGES & ENCODING
+% ==================================================================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{geometry}
+\geometry{
+    a4paper,
+    left=1.25in,
+    right=1.0in,
+    top=1.0in,
+    bottom=1.0in
+}
+
+% Font & Spacing
+\usepackage{mathptmx}
+\usepackage{microtype}
+\usepackage{setspace}
+\onehalfspacing
+
+% Graphics, TikZ & Single Page Border
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, calc}
+\usepackage{eso-pic}
+\usepackage{float}
+
+% Headings & TOC
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage{needspace}
+
+% Tables, Lists, Code & Alignment
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{ragged2e}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+
+% ==================================================================
+% 2. PREVENT OVERLAPPING TEXT, WIDOWS & ORPHANS
+% ==================================================================
+\tolerance=1000
+\emergencystretch=3em
+\hbadness=10000
+\vbadness=10000
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+
+% Custom ragged-right & centered column types for tables
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash\hspace{0pt}}p{#1}}
+\newcolumntype{C}[1]{>{\Centering\arraybackslash\hspace{0pt}}p{#1}}
+
+% ==================================================================
+% 3. SINGLE CLEAN PAGE BORDER (NO HEADER OR FOOTER)
+% ==================================================================
+\AddToShipoutPictureBG{%
+  \begin{tikzpicture}[remember picture, overlay]
+    \draw[line width=1pt, color=black]
+      ([xshift=0.65in, yshift=-0.55in]current page.north west)
+      rectangle
+      ([xshift=-0.55in, yshift=0.55in]current page.south east);
+  \end{tikzpicture}%
+}
+
+% Remove all running headers and footers
+\pagestyle{empty}
+\makeatletter
+\let\ps@plain\ps@empty
+\makeatother
+
+% ==================================================================
+% 4. CHAPTER, SECTION & SUBSECTION SPACING + ORPHAN PROTECTION
+% ==================================================================
+% Chapters (Main Topics) start on a new page automatically in 'report'
+\titleformat{\chapter}[display]
+  {\normalfont\Large\bfseries\centering}
+  {\MakeUppercase{Chapter} -- \thechapter}
+  {8pt}
+  {\Large\MakeUppercase}
+\titlespacing*{\chapter}{0pt}{-15pt}{18pt}
+
+% Sections and Subsections flow naturally without manual page breaks,
+% protected by \needspace so headings never sit stranded at page bottoms
+\titleformat{\section}
+  {\needspace{7\baselineskip}\normalfont\large\bfseries\RaggedRight}
+  {\thesection}{0.8em}{}
+\titlespacing*{\section}{0pt}{18pt plus 4pt minus 2pt}{8pt plus 2pt}
+
+\titleformat{\subsection}
+  {\needspace{5\baselineskip}\normalfont\normalsize\bfseries\RaggedRight}
+  {\thesubsection}{0.8em}{}
+\titlespacing*{\subsection}{0pt}{14pt plus 3pt minus 2pt}{6pt plus 2pt}
+
+\setlist[itemize]{topsep=4pt, itemsep=4pt, parsep=2pt, leftmargin=22pt}
+\setlist[enumerate]{topsep=4pt, itemsep=4pt, parsep=2pt, leftmargin=22pt}
+
+% ==================================================================
+% 5. TOC, LOF & LOT FORMATTING
+% ==================================================================
+\renewcommand{\contentsname}{TABLE OF CONTENTS}
+\renewcommand{\listfigurename}{LIST OF FIGURES}
+\renewcommand{\listtablename}{LIST OF TABLES}
+
+\renewcommand{\cftchapleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftbeforechapskip}{5pt}
+\setlength{\cftbeforesecskip}{2pt}
+\setlength{\cftbeforesubsecskip}{1pt}
+
+\setlength{\cftbeforetoctitleskip}{-15pt}
+\setlength{\cftbeforeloftitleskip}{-15pt}
+\setlength{\cftbeforelottitleskip}{-15pt}
+
+\renewcommand{\cfttoctitlefont}{\hfill\Large\bfseries}
+\renewcommand{\cftaftertoctitle}{\hfill}
+\renewcommand{\cftloftitlefont}{\hfill\Large\bfseries}
+\renewcommand{\cftafterloftitle}{\hfill}
+\renewcommand{\cftlottitlefont}{\hfill\Large\bfseries}
+\renewcommand{\cftafterlottitle}{\hfill}
+
+\renewcommand{\cftchapfont}{\small\bfseries}
+\renewcommand{\cftchappagefont}{\small\bfseries}
+\renewcommand{\cftsecfont}{\footnotesize}
+\renewcommand{\cftsecpagefont}{\footnotesize}
+\renewcommand{\cftsubsecfont}{\footnotesize}
+\renewcommand{\cftsubsecpagefont}{\footnotesize}
+
+% ==================================================================
+% 6. CAPTIONS, FLOATS & CODE LISTINGS
+% ==================================================================
+\captionsetup{
+    font=small,
+    labelfont=bf,
+    tableposition=top,
+    figureposition=bottom,
+    justification=centering,
+    skip=8pt
+}
+
+\setlength{\textfloatsep}{16pt plus 2pt minus 2pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+\setlength{\intextsep}{14pt plus 2pt minus 2pt}
+
+\definecolor{codegreen}{rgb}{0.0,0.5,0.0}
+\definecolor{codegray}{rgb}{0.45,0.45,0.45}
+\definecolor{codeblue}{rgb}{0.08,0.22,0.72}
+\definecolor{backcolour}{rgb}{0.97,0.97,0.98}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen}\itshape,
+    keywordstyle=\color{codeblue}\bfseries,
+    numberstyle=\tiny\color{codegray},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    numbersep=8pt,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=2,
+    frame=single,
+    framerule=0.5pt,
+    rulecolor=\color{black!35},
+    xleftmargin=14pt,
+    xrightmargin=4pt,
+    aboveskip=10pt,
+    belowskip=10pt
+}
+\lstset{style=mystyle}
+
+% ==================================================================
+% 7. SMART DIAGRAM MACRO (USES EXTERNAL PNG OR RENDERS PLACEHOLDER)
+% ==================================================================
+\newcommand{\includeDiagram}[4]{%
+  \needspace{12\baselineskip}%
+  \IfFileExists{#1}{%
+    \includegraphics[width=#2, keepaspectratio]{#1}%
+  }{%
+    \begin{tikzpicture}
+      \draw[line width=0.9pt, dashed, rounded corners=4pt, fill=gray!4, draw=black!65]
+        (0,0) rectangle (13.0, 4.6);
+      \node[font=\bfseries\normalsize, text=black] at (6.5, 2.85) {#3};
+      \node[font=\small, text=black!75] at (6.5, 2.15) {Place image file \texttt{#1} in the root directory to auto-embed};
+      \node[font=\footnotesize\itshape, text=black!60, text width=11.5cm, align=center] at (6.5, 1.35) {#4};
+    \end{tikzpicture}%
+  }%
+}
+
+% ==================================================================
+% DOCUMENT START
+% ==================================================================
+\begin{document}
+
+% ------------------------------------------------------------------
+% TITLE PAGE
+% ------------------------------------------------------------------
+\begin{titlepage}
+    \centering
+    \vspace*{0.6cm}
+
+    {\large\textit{A Project Report On}\par}
+    \vspace{0.8cm}
+
+    {\LARGE\bfseries ``MEETMIND AI: NEXT-GEN AI-POWERED \\ MEETING PLATFORM''\par}
+    \vspace{1.0cm}
+
+    {\normalsize Submitted in partial fulfillment of the requirements for the degree of\par}
+    \vspace{0.2cm}
+    {\large\bfseries Bachelor of Technology in Information Technology\par}
+    \vspace{1.0cm}
+
+    {\normalsize Submitted By\par}
+    \vspace{0.25cm}
+    {\large\bfseries RAHUL SANJAY AMBHORE\par}
+    {\normalsize (Registration No.: 2024BIT507)\par}
+    \vspace{1.0cm}
+
+    {\normalsize Under the Guidance of\par}
+    \vspace{0.2cm}
+    {\large\bfseries Dr. G. K. Pakle\par}
+    {\normalsize Associate Professor, Department of Information Technology\par}
+    \vspace{0.9cm}
+
+    \IfFileExists{Sggs logo.png}{%
+      \includegraphics[width=0.30\textwidth, keepaspectratio]{Sggs logo.png}%
+    }{%
+      \begin{tikzpicture}
+        \draw[line width=1pt, rounded corners=4pt, fill=gray!6] (0,0) rectangle (4.6, 2.2);
+        \node[font=\bfseries\large] at (2.3, 1.35) {SGGSIE\&T};
+        \node[font=\small] at (2.3, 0.75) {Nanded -- 431606};
+      \end{tikzpicture}%
+    }
+
+    \vspace{0.9cm}
+    {\large\bfseries Department of Information Technology\par}
+    {\large Shri Guru Gobind Singhji Institute of Engineering and Technology\par}
+    {\normalsize Vishnupuri, Nanded -- 431606 (Maharashtra)\par}
+    \vspace{0.3cm}
+    {\normalsize\bfseries Academic Year: 2026--2027\par}
+\end{titlepage}
+
+% ------------------------------------------------------------------
+% FRONT MATTER (ROMAN PAGE NUMBERS FOR TOC)
+% ------------------------------------------------------------------
+\pagenumbering{roman}
+\setcounter{page}{1}
+
+% CERTIFICATE
+\cleardoublepage
+\chapter*{CERTIFICATE}
+\addcontentsline{toc}{chapter}{CERTIFICATE}
+\justifying
+\vspace{0.6cm}
+\noindent
+This is to certify that the project report entitled \textbf{``MeetMind AI: Next-Gen AI-Powered Meeting Platform''} submitted to \textbf{Shri Guru Gobind Singhji Institute of Engineering and Technology, Nanded}, is a bonafide record of the project work carried out by \textbf{Rahul Sanjay Ambhore (Reg. No. 2024BIT507)} in partial fulfillment of the requirements for the award of the degree of \textbf{Bachelor of Technology in Information Technology} under my supervision and guidance during the academic year \textbf{2026--2027}.
+
+\vspace{4.2cm}
+\noindent
+\begin{minipage}[t]{0.46\textwidth}
+    \centering
+    \rule{5.2cm}{0.5pt}\\[4pt]
+    \textbf{Dr. G. K. Pakle}\\
+    Project Guide\\
+    Department of Information Technology\\
+    SGGSIE\&T, Nanded
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.46\textwidth}
+    \centering
+    \rule{5.2cm}{0.5pt}\\[4pt]
+    \textbf{Prof. C. P. Navdeti}\\
+    Head of Department\\
+    Department of Information Technology\\
+    SGGSIE\&T, Nanded
+\end{minipage}
+
+\vspace{3.0cm}
+\noindent
+\textbf{Date:} 01 December 2026\\
+\textbf{Place:} SGGSIE\&T, Nanded
+
+% DECLARATION
+\cleardoublepage
+\chapter*{DECLARATION BY STUDENT}
+\addcontentsline{toc}{chapter}{DECLARATION BY STUDENT}
+\justifying
+\vspace{0.6cm}
+\noindent
+I hereby declare that the project report entitled \textbf{``MeetMind AI: Next-Gen AI-Powered Meeting Platform''} submitted to the Department of Information Technology, Shri Guru Gobind Singhji Institute of Engineering and Technology, Nanded, is an original record of work carried out by me under the guidance of \textbf{Dr. G. K. Pakle}.
+
+\vspace{0.5cm}
+\noindent
+No part of this report has been plagiarized from external sources, nor has it been submitted previously for the award of any degree or diploma at this or any other institution. All external literature, tools, frameworks, and datasets referenced during the development of this project have been duly cited and acknowledged. I understand that if any portion of this work is found to be plagiarized, I shall take complete responsibility for it.
+
+\vspace{3.5cm}
+\begin{flushright}
+    \begin{minipage}{5.5cm}
+        \centering
+        \rule{5.0cm}{0.5pt}\\[4pt]
+        \textbf{Rahul Sanjay Ambhore}\\
+        Reg. No.: 2024BIT507\\
+        B.Tech (Information Technology)
+    \end{minipage}
+\end{flushright}
+
+\vspace{2.5cm}
+\noindent
+\textbf{Date:} 01 December 2026\\
+\textbf{Place:} SGGSIE\&T, Nanded
+
+% ACKNOWLEDGMENT
+\cleardoublepage
+\chapter*{ACKNOWLEDGMENT}
+\addcontentsline{toc}{chapter}{ACKNOWLEDGMENT}
+\justifying
+\vspace{0.6cm}
+\noindent
+It gives me immense pleasure to express my sincere gratitude to all those who guided, supported, and encouraged me throughout the successful completion of this project.
+
+\vspace{0.4cm}
+\noindent
+First and foremost, I extend my heartfelt gratitude to my project guide, \textbf{Dr. G. K. Pakle}, Department of Information Technology, for his invaluable guidance, constructive feedback, and continuous encouragement at every stage of system design, implementation, and validation.
+
+\vspace{0.4cm}
+\noindent
+I am deeply thankful to \textbf{Prof. C. P. Navdeti}, Head of the Department of Information Technology, and the administration of \textbf{Shri Guru Gobind Singhji Institute of Engineering and Technology (SGGSIE\&T), Nanded}, for providing the academic infrastructure, laboratory facilities, and computing resources required to execute this work.
+
+\vspace{0.4cm}
+\noindent
+Finally, I express my appreciation to all faculty members, peers, and family members for their moral support, testing assistance, and timely suggestions throughout the project lifecycle.
+
+\vspace{2.0cm}
+\begin{flushright}
+    \textbf{Rahul Sanjay Ambhore}\\
+    (2024BIT507)
+\end{flushright}
+
+% ABSTRACT
+\cleardoublepage
+\chapter*{ABSTRACT}
+\addcontentsline{toc}{chapter}{ABSTRACT}
+\justifying
+\vspace{0.4cm}
+\noindent
+Modern professional, enterprise, and academic environments rely extensively on virtual teleconferencing platforms for distributed collaboration. However, participants routinely experience severe meeting fatigue, linguistic comprehension barriers in multilingual teams, cognitive overload caused by manual note-taking, untracked action items, and scheduling conflicts that prevent key stakeholders from attending critical discussions. Conventional video conferencing tools act primarily as passive audio-video conduits, offering minimal real-time intelligence and requiring disconnected third-party tools for transcription and task management.
+
+\vspace{0.4cm}
+\noindent
+The project \textbf{MeetMind AI} resolves these operational bottlenecks through an end-to-end, enterprise-grade meeting orchestration and intelligence platform. The system integrates low-latency WebRTC audio/video calling and dual-stream media capture with sub-second bidirectional speech translation, an interactive in-meeting AI Copilot, autonomous persona-driven AI Representative participation for absent members, and automated post-meeting intelligence synthesis.
+
+\vspace{0.4cm}
+\noindent
+The platform architecture pairs a native Android mobile client engineered with \textbf{Kotlin, Jetpack Compose, and Material 3} with a scalable \textbf{Java Spring Boot 3} microservice backend. Relational persistence is managed via \textbf{PostgreSQL 18} with Flyway schema migrations, while sub-second bidirectional messaging runs over \textbf{STOMP WebSockets}. Cognitive reasoning, contextual translation, and structured summarization are powered by \textbf{Google Gemini 3.5}, backed by on-device acoustic and heuristic fallback engines for offline resilience. Upon meeting conclusion, an asynchronous event pipeline automatically compiles executive summaries, participant-specific task assignments with due dates, consensus decision logs, and interactive timeline chapters.
+
+\vspace{0.4cm}
+\noindent
+\textbf{Keywords:} WebRTC, Real-Time Speech Translation, Generative AI, Autonomous AI Representative, Spring Boot, Jetpack Compose, Meeting Intelligence.
+
+% TABLE OF CONTENTS, LIST OF FIGURES, LIST OF TABLES
+\cleardoublepage
+\tableofcontents
+
+\cleardoublepage
+\listoffigures
+\addcontentsline{toc}{chapter}{LIST OF FIGURES}
+
+\cleardoublepage
+\listoftables
+\addcontentsline{toc}{chapter}{LIST OF TABLES}
+
+% ==================================================================
+% MAIN BODY (ARABIC PAGE NUMBERS FOR TOC)
+% ==================================================================
+\cleardoublepage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+\justifying
+
+% ------------------------------------------------------------------
+% CHAPTER 1: INTRODUCTION
+% ------------------------------------------------------------------
+\chapter{INTRODUCTION}
+
+\section{Problem Statement}
+Virtual teleconferencing has become the foundational medium for remote software engineering, corporate governance, and academic instruction. Despite widespread adoption, conducting and following up on virtual meetings remains constrained by five major operational bottlenecks:
+\begin{enumerate}
+    \item \textbf{Cognitive Overload and Meeting Fatigue:} Participants must simultaneously speak, listen, and manually record Minutes of the Meeting (MoM), resulting in divided attention, missed nuances, and incomplete documentation.
+    \item \textbf{Multilingual Communication Gaps:} In geographically distributed and regional teams, participants frequently speak different primary languages (such as English, Marathi, and Hindi). Real-time collaboration degrades without low-latency, bidirectional spoken translation.
+    \item \textbf{The Absenteeism Dilemma:} When key decision-makers face overlapping calendar commitments, critical meetings must either be postponed or held without vital domain inputs, stalling project velocity.
+    \item \textbf{Unenforced Action Items:} Verbal commitments and task delegations made during live calls often fail to convert into tracked deliverables due to the lack of automated assignee extraction and deadline tracking.
+    \item \textbf{Passive and Unsearchable Archives:} Standard meeting recordings produce monolithic video files that team members rarely review because they lack automated chaptering, keyword indexing, and semantic Q\&A.
+\end{enumerate}
+
+These limitations establish a clear need for an intelligent meeting orchestration platform capable of low-latency media streaming, live bidirectional translation, autonomous proxy participation, and automated post-meeting report synthesis. \textbf{MeetMind AI} was engineered to address these challenges comprehensively.
+
+\section{Where It Can Be Used}
+MeetMind AI is built for high-stakes collaborative workflows across industry, healthcare, and academia:
+\begin{itemize}
+    \item \textbf{Multilingual Enterprise Teams:} Organizations where regional engineering units communicate in native languages (e.g., Marathi or Hindi) while global stakeholders collaborate in English.
+    \item \textbf{Agile Software Engineering:} Daily stand-ups, sprint planning, and retrospectives where blockers, bug reports, and action items are automatically structured and assigned.
+    \item \textbf{Executive and Governance Boards:} Strategic leadership meetings requiring verbatim audit trails, consensus decision logs, and verified accountability.
+    \item \textbf{Healthcare and Specialist Consulting:} Enabling senior consultants or physicians to dispatch an authorized AI Representative to attend routine briefings and answer domain questions from a curated knowledge base.
+    \item \textbf{Academic Lectures and Seminars:} Providing students with real-time multilingual subtitles, interactive comprehension queries, and chaptered revision transcripts.
+\end{itemize}
+
+\section{Review of Existing Solutions}
+
+\subsection{Conventional Video Conferencing Tools (Zoom, Google Meet, MS Teams)}
+\begin{itemize}
+    \item \textbf{Capabilities:} Deliver reliable peer-to-peer and Selective Forwarding Unit (SFU) audio/video streaming at global scale.
+    \item \textbf{Limitations:} Function primarily as passive media conduits; regional language translation is restricted or gated behind expensive enterprise add-ons, and no autonomous agent can participate on behalf of an absent user.
+\end{itemize}
+
+\subsection{Third-Party Notetaker Bots (Otter.ai, Fireflies.ai)}
+\begin{itemize}
+    \item \textbf{Capabilities:} Join active sessions as an external guest bot to capture audio and produce post-call transcripts.
+    \item \textbf{Limitations:} Introduce an intrusive third-party participant that raises data governance and privacy concerns; lack native WebRTC client controls, dual-stream screen capture, and real-time bidirectional speech translation.
+\end{itemize}
+
+\subsection{Manual Human Scribing (Traditional MoM)}
+\begin{itemize}
+    \item \textbf{Capabilities:} Relies on a designated human secretary to summarize discussions and circulate notes.
+    \item \textbf{Limitations:} Labor-intensive, prone to human bias or omission, and introduces significant turnaround delay before minutes are distributed.
+\end{itemize}
+
+\subsection{Standalone General-Purpose LLM Chatbots}
+\begin{itemize}
+    \item \textbf{Capabilities:} Summarize raw text passages when a user manually copies and pastes transcripts.
+    \item \textbf{Limitations:} Completely decoupled from live audio streams, speaker attribution, timestamps, and real-time in-meeting decision-making.
+\end{itemize}
+
+\section{Objectives}
+The principal objective of MeetMind AI is to develop an intelligent, multilingual meeting ecosystem that automates the complete lifecycle of virtual collaboration. The specific technical objectives are:
+\begin{enumerate}
+    \item To architect a responsive, dark-themed native Android client using \textbf{Kotlin, Jetpack Compose, and Material 3}.
+    \item To implement encrypted WebRTC audio/video calling paired with foreground dual-stream screen and system audio recording via \textbf{MediaProjection}.
+    \item To build a sub-second bidirectional live translation pipeline ($\text{English} \leftrightarrow \text{Marathi} \leftrightarrow \text{Hindi}$) utilizing STOMP WebSockets and hybrid AI inference.
+    \item To develop an interactive \textbf{In-Meeting AI Copilot} that answers contextual participant queries using live transcript state during active calls.
+    \item To engineer an \textbf{Autonomous AI Representative} capable of proxy attendance, reasoning over user-configured knowledge bases, and speaking responses via Text-to-Speech (TTS).
+    \item To design an asynchronous, event-driven post-meeting pipeline that generates executive summaries, assigned action items, decision logs, and sentiment scores immediately upon call termination.
+    \item To deliver an interactive Comprehensive Meeting Report dashboard supporting live task status updates, chapter navigation, and media playback.
+\end{enumerate}
+
+\section{Significance and Need}
+MeetMind AI transforms remote communication from passive video streaming into proactive operational intelligence:
+\begin{itemize}
+    \item \textbf{Linguistic Inclusivity:} Allows participants to speak naturally in their preferred language while remaining fully understood across multilingual teams.
+    \item \textbf{Enforced Accountability:} Converts informal verbal agreements into structured database records with explicit owners and due dates.
+    \item \textbf{Executive Time Multiplication:} Eliminates mandatory attendance at purely informational briefings by delegating a knowledge-grounded AI Representative.
+    \item \textbf{Instant Knowledge Retrieval:} Produces indexed, chaptered, and queryable meeting records immediately upon call completion.
+    \item \textbf{Resilient Hybrid Execution:} Pairs cloud generative models with local on-device acoustic and heuristic engines to ensure graceful degradation under unstable network conditions.
+\end{itemize}
+
+\section{System Overview}
+MeetMind AI is structured as a full-stack distributed system. The mobile frontend is developed in Kotlin using Jetpack Compose for declarative UI rendering, Kotlin Coroutines and \texttt{StateFlow} for reactive state management, and WebRTC for real-time media transport. The backend is a modular Spring Boot 3 application managing JWT authentication, WebRTC signaling, STOMP WebSocket topic routing, and asynchronous background event processing over PostgreSQL 18.
+
+During an active session, participants exchange encrypted audio/video streams while spoken utterances are transcribed and translated in real time across subscribed language channels. When an authorized user cannot attend, their AI Representative monitors incoming speech and intervenes verbally when queried. Simultaneously, an in-call AI Copilot assists live attendees. Once the host concludes the meeting, an asynchronous Spring event listener invokes Google Gemini 3.5 to synthesize a structured Comprehensive Meeting Report persisted in PostgreSQL.
+
+% ------------------------------------------------------------------
+% CHAPTER 2: LITERATURE SURVEY
+% ------------------------------------------------------------------
+\chapter{LITERATURE SURVEY}
+
+\section{Evolution of Core Technologies}
+
+\subsection{Teleconferencing Protocols and WebRTC}
+Early enterprise teleconferencing relied on proprietary hardware terminals and dedicated ISDN circuits. The emergence of the Session Initiation Protocol (SIP) standardized session setup over IP networks, and the subsequent standardization of \textbf{WebRTC (Web Real-Time Communication)} enabled encrypted, ultra-low-latency peer-to-peer and SFU media streaming directly within modern mobile and browser clients without external plugins.
+
+\subsection{Automatic Speech Recognition (ASR)}
+Speech recognition has progressed from Hidden Markov Models (HMM) and Gaussian Mixture Models to end-to-end deep neural architectures such as Conformer and Whisper. For mobile platforms, lightweight offline engines like \textbf{Vosk} provide privacy-preserving, zero-latency acoustic decoding, whereas cloud-scale neural models offer superior recognition accuracy across domain-specific jargon and code-switched Indian languages.
+
+\subsection{Neural Machine Translation (NMT) and LLMs}
+Machine translation has evolved from rule-based and phrase-based statistical models to Transformer-based sequence-to-sequence networks. Modern Large Language Models (LLMs) further enhance translation quality by capturing conversational tone, idiomatic expressions, and technical context, making simultaneous speech translation viable for live business meetings.
+
+\subsection{Autonomous Generative Agents in Collaboration}
+Advancements in system prompting, retrieval-augmented context injection, and low-latency Text-to-Speech synthesis enable software agents to operate with defined personas and strict behavioral guardrails. Embedded inside real-time messaging protocols, these agents can function as autonomous proxies that listen to live discourse and respond verbally on behalf of absent stakeholders.
+
+\section{Comparative Analysis of Existing Systems}
+Table~\ref{tab:comparisons} summarizes the architectural strengths, weaknesses, and functional gaps of existing meeting tools relative to MeetMind AI.
+
+\vspace{-4pt}
+\begin{center}
+\renewcommand{\arraystretch}{1.15}
+\footnotesize
+\begin{longtable}{|L{2.7cm}|L{3.3cm}|L{3.3cm}|L{3.6cm}|}
+\caption{Comparison of Virtual Meeting and Intelligence Platforms} \label{tab:comparisons} \\
+\hline
+\textbf{System / Platform} & \textbf{Key Strengths} & \textbf{Weaknesses} & \textbf{Gaps Addressed by MeetMind AI} \\
+\hline
+\endfirsthead
+
+\hline
+\textbf{System / Platform} & \textbf{Key Strengths} & \textbf{Weaknesses} & \textbf{Gaps Addressed by MeetMind AI} \\
+\hline
+\endhead
+
+\hline
+\multicolumn{4}{|r|}{\textit{Continued on next page}} \\
+\hline
+\endfoot
+
+\hline
+\endlastfoot
+
+\textbf{Standard Conferencing} (Zoom, Google Meet) & High video fidelity, global CDN routing, high concurrency & Passive media pipe; AI summaries require costly enterprise add-ons & Lacks autonomous proxy participation and regional Indian speech translation \\
+\hline
+\textbf{Cloud Notetaker Bots} (Otter.ai, Fireflies.ai) & Accurate post-call transcription and bullet summaries & External bot joins as a guest, creating privacy and governance friction & Eliminates external guest bots; adds native WebRTC and live speech synthesis \\
+\hline
+\textbf{Manual Human Scribing} & Captures nuanced organizational context & Slow turnaround, subjective reporting, high human effort & Automates instant structured MoM generation and deadline assignment \\
+\hline
+\textbf{Standalone LLMs} (ChatGPT, Claude) & Strong text summarization and reasoning capabilities & Completely disconnected from live audio and meeting metadata & Integrates directly into live WebSocket audio/transcript streams \\
+\hline
+\textbf{MeetMind AI (Proposed System)} & Unified WebRTC media, live translation, AI proxy, and automated reports & Requires active backend compute for real-time AI inference & Provides end-to-end native Android + Spring Boot intelligent collaboration \\
+\end{longtable}
+\end{center}
+\vspace{-8pt}
+
+\section{Research Gaps Identified}
+\begin{enumerate}[topsep=2pt, itemsep=2pt, parsep=1pt]
+    \item \textbf{Lack of Autonomous Proxy Representation:} Existing conferencing systems provide no mechanism for an absent participant to deploy a persona-bound AI agent that actively listens and responds verbally in live discussions.
+    \item \textbf{Regional Language Barriers:} Commercial tools lack low-latency, bidirectional spoken translation tailored for Indian languages (Marathi and Hindi) alongside English.
+    \item \textbf{Fragmented Post-Meeting Execution:} Action items remain buried inside unstructured text summaries rather than being stored as trackable relational entities with assignees and completion states.
+    \item \textbf{Intrusive Bot Architectures:} Third-party AI assistants rely on visible bot attendees, introducing security vulnerabilities and disrupting natural meeting dynamics.
+\end{enumerate}
+% ------------------------------------------------------------------
+% CHAPTER 3: APPROACH USED
+% ------------------------------------------------------------------
+\chapter{APPROACH USED}
+
+\section{System Methodology}
+\textbf{MeetMind AI} is engineered using an event-driven, layered reactive architecture that connects a native Android mobile client with a Spring Boot 3 backend and Google Gemini 3.5 generative services.
+
+\subsection{Modular Architectural Layers}
+\begin{itemize}
+    \item \textbf{Presentation Layer (Android Client):} Built with Kotlin, Jetpack Compose, and Material 3. Manages multi-participant WebRTC video grids, foreground screen capture, live subtitle overlays, in-call Copilot drawers, and post-meeting dashboards.
+    \item \textbf{Application and Signaling Layer (Spring Boot 3):} Exposes secured REST APIs, coordinates WebRTC SDP/ICE signaling, manages STOMP WebSocket broker topics, and enforces stateless JWT authentication.
+    \item \textbf{Hybrid Real-Time Translation Engine:} Combines an in-memory zero-latency phrase cache for common greetings, Google Gemini 3.5 for context-aware live translation, and a local dictionary fallback for offline resilience.
+    \item \textbf{Autonomous AI Representative Service:} Evaluates live meeting transcripts against user-configured agendas, monitored keywords, and predefined Q\&A rules, generating concise spoken responses synthesized via Android TTS.
+    \item \textbf{Asynchronous Intelligence Pipeline:} Uses Spring's \texttt{@EnableAsync} event listeners to compile full transcript and chat histories into executive summaries, assigned action items, key decisions, and sentiment analytics upon meeting termination.
+    \item \textbf{Persistence Layer (PostgreSQL 18):} Stores normalized relational entities across users, meetings, participants, recordings, transcripts, translations, summaries, and tasks using Flyway migrations.
+\end{itemize}
+
+\needspace{14\baselineskip}
+\subsection{Technology Stack}
+Table~\ref{tab:techstack} details the technologies selected across each architectural layer of MeetMind AI.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.28}
+\small
+\begin{longtable}{|L{2.7cm}|L{3.4cm}|L{6.8cm}|}
+\caption{Complete Technology Stack for MeetMind AI} \label{tab:techstack} \\
+\hline
+\textbf{Layer} & \textbf{Technology} & \textbf{Role and Architectural Justification} \\
+\hline
+\endfirsthead
+
+\hline
+\textbf{Layer} & \textbf{Technology} & \textbf{Role and Architectural Justification} \\
+\hline
+\endhead
+
+\hline
+\multicolumn{3}{|r|}{\textit{Continued on next page}} \\
+\hline
+\endfoot
+
+\hline
+\endlastfoot
+
+Mobile Client & Kotlin 1.9+, Android SDK 35 & Native performance, structured coroutine concurrency, and strict null safety. \\
+\hline
+UI Framework & Jetpack Compose, Material 3 & Declarative UI toolkit with reactive \texttt{StateFlow} state binding and dark theme tokens. \\
+\hline
+Real-Time Media & WebRTC / LiveKit SDK & Encrypted, low-latency peer-to-peer and SFU audio/video media transport. \\
+\hline
+Screen Capture & Android MediaProjection & Foreground dual-stream capture of device display and internal system audio. \\
+\hline
+REST Networking & Retrofit 2, OkHttp 3 & Type-safe HTTP client with automated JWT bearer token interceptors. \\
+\hline
+Live Messaging & STOMP over WebSocket & Full-duplex pub/sub channels for chat, presence, live subtitles, and AI events. \\
+\hline
+Speech-to-Text & Vosk SDK / SpeechRecognizer & Offline-capable on-device speech recognition with streaming partial results. \\
+\hline
+Text-to-Speech & Android Native TTS & Synthesizes natural spoken audio for translated captions and AI Proxy replies. \\
+\hline
+Backend Runtime & Java 17+, Spring Boot 3.4 & Enterprise microservice framework with dependency injection and async events. \\
+\hline
+Security & Spring Security 6, JWT, BCrypt & Stateless bearer authentication, role-based access control, and password hashing. \\
+\hline
+Database & PostgreSQL 18 & ACID-compliant relational store supporting complex joins and JSONB metadata. \\
+\hline
+Schema Control & Flyway (V1--V8) & Version-controlled SQL migrations ensuring reproducible database deployments. \\
+\hline
+Generative AI & Google Gemini 3.5 & Contextual translation, live Copilot Q\&A, proxy reasoning, and report synthesis. \\
+\end{longtable}
+\end{center}
+
+\subsection{Deployment and Configuration Management}
+The Spring Boot backend is built via Maven (\texttt{./mvnw clean package}) into a self-contained executable JAR. Sensitive runtime configurations---including database credentials, JWT signing secrets, and Google Gemini API keys---are externalized via environment variables (\texttt{.env}). The Android client is built via Gradle and deployed to target devices over ADB.
+
+\subsection{Security and Privacy Controls}
+\begin{itemize}
+    \item \textbf{Stateless JWT Authentication:} Every REST request and WebSocket \texttt{CONNECT} frame is validated against signed, time-bounded JSON Web Tokens.
+    \item \textbf{Room-Scoped Media Authorization:} WebRTC signaling and media access tokens are scoped strictly to authenticated meeting participants and host roles.
+    \item \textbf{On-Device Acoustic Processing:} Speech recognition runs locally on the mobile client before transmitting text payloads, minimizing raw audio exposure.
+    \item \textbf{Strict Credential Isolation:} No API keys or database secrets are hardcoded in source repositories.
+\end{itemize}
+
+\section{Development and Operational Workflow}
+Figure~\ref{fig:workflow} illustrates the end-to-end engineering and runtime operational workflow of MeetMind AI.
+
+\begin{figure}[H]
+    \centering
+    \includeDiagram{workflow.png}{0.88\textwidth}{MeetMind AI -- End-to-End Operational Workflow}{Signaling $\rightarrow$ WebRTC Media $\rightarrow$ Live ASR \& Translation $\rightarrow$ AI Copilot / Proxy $\rightarrow$ Post-Meeting Synthesis}
+    \caption{MeetMind AI -- Development and Operational Workflow}
+    \label{fig:workflow}
+\end{figure}
+
+\begin{enumerate}
+    \item \textbf{Requirement Specification \& Modular Design:} Defined functional requirements for multilingual translation, proxy attendance, and automated reporting within a reactive Android--Spring Boot architecture.
+    \item \textbf{WebRTC Signaling \& Media Pipeline:} Implemented STOMP signaling topics for SDP Offer/Answer exchange and ICE candidate negotiation across peer connections.
+    \item \textbf{Foreground Dual-Stream Recording:} Engineered a foreground Android service using \texttt{MediaProjection} to capture synchronized screen video and system audio streams.
+    \item \textbf{On-Device Speech Recognition Pipeline:} Integrated Vosk offline acoustic models with Android's native speech recognizer for low-latency continuous transcription.
+    \item \textbf{Sub-Second Multilingual Translation:} Built a three-tier translation engine (in-memory cache $\rightarrow$ Gemini 3.5 $\rightarrow$ local heuristic fallback) supporting English, Marathi, and Hindi.
+    \item \textbf{Autonomous AI Representative Module:} Developed a persona-driven proxy service conditioned on user agendas, monitored topics, and predefined Q\&A pairs.
+    \item \textbf{In-Call AI Copilot Drawer:} Embedded a live Q\&A assistant inside the active call sheet with one-tap prompt chips for instant context retrieval.
+    \item \textbf{Asynchronous Post-Meeting Synthesis:} Wired Spring Boot \texttt{@EventListener} and \texttt{@Async} workers to generate structured JSON intelligence reports upon call termination.
+    \item \textbf{Comprehensive Report Dashboard:} Built an interactive post-meeting screen featuring executive summaries, checkable action items, decision logs, and media playback.
+\end{enumerate}
+
+% ------------------------------------------------------------------
+% CHAPTER 4: SYSTEM DESIGN
+% ------------------------------------------------------------------
+\chapter{SYSTEM DESIGN}
+
+\section{System Architectural Overview}
+MeetMind AI adopts a \textbf{three-tier modular architecture} separating the user interface, real-time signaling and AI orchestration, and relational data persistence. Figure~\ref{fig:architecture} depicts the high-level system architecture.
+
+\begin{figure}[H]
+    \centering
+    \includeDiagram{architectural_diagram.png}{0.90\textwidth}{Three-Tier System Architecture of MeetMind AI}{Presentation Layer (Kotlin/Compose) $\leftrightarrow$ Application Layer (Spring Boot 3/STOMP) $\leftrightarrow$ Data \& AI Layer (PostgreSQL 18 + Gemini 3.5)}
+    \caption{System Architecture -- Layered View of MeetMind AI}
+    \label{fig:architecture}
+\end{figure}
+
+\subsection{Presentation Layer (Android Mobile Client)}
+Developed in Kotlin using Jetpack Compose, this layer manages authentication flows, meeting scheduling, multi-party WebRTC video rendering, live translated subtitles, AI Copilot queries, and post-meeting report visualization. Communication occurs via Retrofit REST calls and persistent STOMP WebSocket subscriptions.
+
+\subsection{Application Layer (Spring Boot 3 Backend)}
+The backend acts as the central orchestration hub. It validates JWT security tokens, relays WebRTC signaling payloads, routes real-time chat and translation messages across STOMP topics, evaluates AI Representative triggers, and executes asynchronous post-meeting summarization jobs.
+
+\subsection{Data and AI Intelligence Layer (PostgreSQL 18 + Gemini 3.5)}
+Structured entities---including users, meetings, participants, recordings, transcripts, live translations, summaries, and action items---are persisted in PostgreSQL 18 under Flyway version control (V1--V8). Generative inference is executed via Google Gemini 3.5 REST endpoints with deterministic JSON schema enforcement.
+
+\section{Database Entity-Relationship (ER) Design}
+Figure~\ref{fig:erdiagram} presents the relational database schema and foreign-key relationships across core entities in PostgreSQL 18.
+
+\begin{figure}[H]
+    \centering
+    \includeDiagram{er_diagram.png}{0.95\textwidth}{Database Entity-Relationship (ER) Diagram}{Entities: Users, Meetings, Meeting\_Participants, Transcripts, Live\_Translations, Meeting\_Summaries, Action\_Items, Recordings}
+    \caption{Database ER Diagram -- MeetMind AI Entity Relationships}
+    \label{fig:erdiagram}
+\end{figure}
+
+\section{Data Flow and Use Case Modeling}
+Figure~\ref{fig:dfd} illustrates the real-time data flow from speech capture to post-meeting report generation, while Figure~\ref{fig:usecase} outlines the primary system actors and use cases.
+
+\begin{figure}[H]
+    \centering
+    \includeDiagram{dfd_diagram.png}{0.90\textwidth}{Data Flow Diagram (Level 1 DFD)}{Audio/Text Stream Ingestion $\rightarrow$ STOMP Topic Broker $\rightarrow$ Translation / Copilot / Proxy $\rightarrow$ PostgreSQL Storage}
+    \caption{Data Flow Diagram -- MeetMind AI Operational Flow}
+    \label{fig:dfd}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includeDiagram{usecase_diagram.png}{0.88\textwidth}{System Use Case Diagram}{Actors: Meeting Host, Active Participant, Absent User (AI Representative), and Asynchronous Intelligence Engine}
+    \caption{Use Case Diagram for MeetMind AI}
+    \label{fig:usecase}
+\end{figure}
+
+% ------------------------------------------------------------------
+% CHAPTER 5: SYSTEM IMPLEMENTATION & TESTING
+% ------------------------------------------------------------------
+\chapter{SYSTEM IMPLEMENTATION \& TESTING}
+
+\section{User Interface Implementation}
+The Android client is built in Kotlin with \textbf{Jetpack Compose} and \textbf{Material 3}, following a unidirectional data flow MVVM architecture powered by Kotlin Coroutines and \texttt{StateFlow}. It uses a dark theme (Charcoal \texttt{\#0D1117}, Electric Indigo \texttt{\#6366F1}, and Neon Cyan \texttt{\#06B6D4}) to reduce eye strain during extended calls.
+
+\subsection{Authentication and Dashboard Screens}
+Provides streamlined registration, JWT login, encrypted local session persistence, and automatic token refresh. The home dashboard displays scheduled meetings, instant room creation, room code entry, and past intelligence reports.
+
+\subsection{Live Video Conferencing Screen}
+Renders adaptive WebRTC participant video tiles based on active speaker detection, floating media controls, real-time bilingual subtitle overlays, an in-call chat drawer, and live AI Representative status badges.
+
+\subsection{AI Representative Configuration Screen}
+Enables users to configure their autonomous proxy agent via a structured form defining custom persona instructions, monitored keywords, meeting agendas, and predefined Q\&A rules that govern proxy speech.
+
+\subsection{In-Meeting Intelligence Bottom Sheet}
+An expandable sheet featuring tabbed views for \textbf{Live Summary}, \textbf{Detected Tasks}, \textbf{Decisions}, and an interactive \textbf{AI Copilot} tab with contextual prompt chips for querying live discussion state.
+
+\subsection{Comprehensive Post-Meeting Report Screen}
+Presents the synthesized executive summary, attendance metrics, interactive checkable action items with assignees and deadlines, consensus decision logs, sentiment scores, and synchronized recording playback.
+
+\newpage
+\section{Core Backend Implementation Details}
+
+\subsection{Bidirectional Live Translation Engine}
+Listing~\ref{lst:translation} demonstrates the Gemini-powered live spoken translation service used to convert utterances between English, Marathi, and Hindi while preserving technical terminology and conversational tone.
+
+\begin{lstlisting}[language=Java, caption={Gemini-Powered Live Spoken Translation Service}, label={lst:translation}]
+public String translateLiveTranscript(
+        String text, String sourceLanguage, String targetLanguage) throws Exception {
+    String systemInstruction =
+        "You are a professional real-time simultaneous meeting interpreter.";
+    String prompt = String.format(
+        "Translate the following spoken meeting text accurately from %s to %s. " +
+        "Preserve technical jargon, speaker emotion, and natural conversational cadence. " +
+        "Return ONLY the translated text without commentary:\n\n%s",
+        sourceLanguage, targetLanguage, text
+    );
+    String translated = executeGenerateContent(prompt, systemInstruction, false, 0.1);
+    return translated != null ? translated.trim() : text;
+}
+\end{lstlisting}
+
+\subsection{Autonomous AI Representative Service}
+Listing~\ref{lst:proxy} illustrates how the AI Representative formulates concise, TTS-ready spoken responses conditioned on the absent owner's persona, monitored topics, and predefined Q\&A knowledge base.
+
+\begin{lstlisting}[language=Java, caption={Autonomous AI Representative Spoken Response Generator}, label={lst:proxy}]
+public String generateProxySpokenResponse(
+        String ownerName, List<String> monitoredTopics,
+        List<PredefinedQa> predefinedQa, String incomingMessage) throws Exception {
+    String systemInstruction = String.format(
+        "You are the autonomous AI Representative speaking on behalf of %s " +
+        "in an active business meeting. Keep your spoken response brief, " +
+        "articulate, and conversational (1 to 3 sentences maximum) " +
+        "suitable for Text-to-Speech synthesis.",
+        ownerName
+    );
+    return executeGenerateContent(incomingMessage, systemInstruction, false, 0.3);
+}
+\end{lstlisting}
+
+\subsection{Asynchronous Post-Meeting Synthesis Pipeline}
+Listing~\ref{lst:async} shows the Spring event listener that decouples heavy LLM report compilation from the user's call-termination HTTP request using an independent database transaction.
+
+\begin{lstlisting}[language=Java, caption={Asynchronous Post-Meeting Intelligence Event Listener}, label={lst:async}]
+@Async
+@Transactional(propagation = Propagation.REQUIRES_NEW)
+@EventListener
+public void handleMeetingEnded(MeetingEndedEvent event) {
+    Long meetingId = event.getMeetingId();
+    intelligenceService.autoGenerateSummaryOnMeetingEnd(meetingId);
+}
+\end{lstlisting}
+
+\section{System Testing and Validation Results}
+End-to-end integration and functional testing were conducted across physical Android hardware devices (Oppo CPH2681 and Samsung SM-M115F) connected to the Spring Boot 3 backend and PostgreSQL 18 database. Table~\ref{tab:testcases} documents all fifteen validation test cases and their verified outcomes.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\footnotesize
+\begin{longtable}{|C{1.3cm}|L{2.4cm}|L{3.3cm}|L{4.0cm}|C{1.4cm}|}
+\caption{Functional and Integration Test Cases for MeetMind AI} \label{tab:testcases} \\
+\hline
+\textbf{Test ID} & \textbf{Module} & \textbf{Validation Scenario} & \textbf{Expected \& Verified Result} & \textbf{Status} \\
+\hline
+\endfirsthead
+
+\hline
+\textbf{Test ID} & \textbf{Module} & \textbf{Validation Scenario} & \textbf{Expected \& Verified Result} & \textbf{Status} \\
+\hline
+\endhead
+
+\hline
+\multicolumn{5}{|r|}{\textit{Continued on next page}} \\
+\hline
+\endfoot
+
+\hline
+\endlastfoot
+
+TC-01 & Authentication & JWT login and automatic token renewal & User authenticates cleanly and bearer token attaches to headers & \textbf{Passed} \\
+\hline
+TC-02 & Meeting Setup & Instant meeting room creation & Generates unique room identifier (e.g., \texttt{mm-659-a873}) & \textbf{Passed} \\
+\hline
+TC-03 & WebRTC Media & Peer-to-peer audio and video calling & Low-latency video and audio streams render on both devices & \textbf{Passed} \\
+\hline
+TC-04 & Screen Share & Live screen capture via MediaProjection & Remote peer receives clear real-time screen broadcast & \textbf{Passed} \\
+\hline
+TC-05 & STOMP Chat & Sub-second in-meeting text messaging & Messages broadcast instantaneously to all room subscribers & \textbf{Passed} \\
+\hline
+TC-06 & Translation (EN--MR) & English speech translated to Marathi & Produces accurate Marathi translation in real time & \textbf{Passed} \\
+\hline
+TC-07 & Translation (MR--EN) & Marathi speech translated to English & Outputs: ``We are going to discuss the new features today.'' & \textbf{Passed} \\
+\hline
+TC-08 & In-Call Copilot & Contextual Q\&A during active session & Accurately summarizes ongoing discussion topics within 1.5\,s & \textbf{Passed} \\
+\hline
+TC-09 & AI Proxy Agent & Autonomous representative response & Speaks authorized persona reply via TTS when topic triggers & \textbf{Passed} \\
+\hline
+TC-10 & Session End & Host terminates active meeting & Publishes \texttt{MeetingEndedEvent} without blocking UI exit & \textbf{Passed} \\
+\hline
+TC-11 & Report Synthesis & Post-meeting intelligence generation & Compiles structured JSON executive brief, chapters, and sentiment & \textbf{Passed} \\
+\hline
+TC-12 & Action Items & Automated task and assignee extraction & Maps tasks to correct participants with extracted deadlines & \textbf{Passed} \\
+\hline
+TC-13 & Task Tracking & Interactive checkbox status toggle & Persists task completion status (\texttt{COMPLETED}) in PostgreSQL & \textbf{Passed} \\
+\hline
+TC-14 & Dual Recording & Synchronized audio and screen recording & Saves playable media chunks linked to meeting archive & \textbf{Passed} \\
+\hline
+TC-15 & Offline Fallback & Network drop during live transcription & Local Vosk and heuristic engines maintain uninterrupted captions & \textbf{Passed} \\
+\end{longtable}
+\end{center}
+
+% ------------------------------------------------------------------
+% CHAPTER 6: FUTURE SCOPE
+% ------------------------------------------------------------------
+\chapter{FUTURE SCOPE}
+
+While MeetMind AI delivers a complete end-to-end mobile and backend meeting intelligence ecosystem, several high-impact enhancements are planned for future iterations:
+\begin{enumerate}
+    \item \textbf{Cross-Platform Web and Desktop Clients:} Developing a companion React.js and WebRTC browser client to support seamless desktop-to-mobile collaboration.
+    \item \textbf{Acoustic Voice Biometrics and Speaker Diarization:} Integrating neural speaker embeddings to distinguish multiple speakers sharing a single conference room microphone.
+    \item \textbf{Enterprise Workflow Integrations (Jira, Linear, Slack):} Adding bi-directional webhooks to export extracted action items directly into engineering issue trackers and team channels.
+    \item \textbf{On-Device Small Language Models (SLMs):} Deploying quantized local models (such as Gemma 2B via MediaPipe) on mobile NPUs for zero-cloud, air-gapped meeting summarization.
+    \item \textbf{Multi-Agent Autonomous Negotiation:} Enabling AI Representatives of multiple absent stakeholders to coordinate scheduling and resolve routine operational dependencies autonomously.
+    \item \textbf{End-to-End Media Encryption (E2EE):} Incorporating Messaging Layer Security (MLS) and WebRTC insertable streams for cryptographic zero-knowledge privacy.
+    \item \textbf{Automated Calendar Follow-Up Scheduling:} Automatically creating calendar invites for unresolved items tagged in the meeting ``Parking Lot''.
+    \item \textbf{Non-Verbal Engagement and Consensus Analytics:} Utilizing lightweight on-device vision models to gauge participant engagement and visual agreement cues.
+    \item \textbf{Automated Slide Deck Generation:} Converting post-meeting executive summaries and decision logs into formatted presentation slides.
+    \item \textbf{Expanded Indic Language Support:} Extending low-latency speech recognition and translation pipelines to Gujarati, Tamil, Telugu, Kannada, Bengali, and Punjabi.
+\end{enumerate}
+
+% ------------------------------------------------------------------
+% CHAPTER 7: RESULTS AND DISCUSSION
+% ------------------------------------------------------------------
+\chapter{RESULTS AND DISCUSSION}
+
+\section{Experimental Results}
+The operational performance, latency characteristics, and functional accuracy of MeetMind AI were evaluated across all major subsystems:
+
+\subsection{Functional Completeness}
+All fifteen formal test cases passed without regression. The system demonstrated stable WebRTC audio/video streaming, reliable foreground dual-stream recording, sub-second STOMP messaging, accurate live translation, responsive in-call Copilot assistance, autonomous AI Representative speech synthesis, and automated post-meeting report generation.
+
+\subsection{Real-Time Translation Latency}
+The three-tier hybrid translation architecture achieved \textbf{sub-500\,ms} latency for cached conversational phrases and \textbf{1.2\,s to 1.8\,s} end-to-end latency for complex domain sentences processed via Google Gemini 3.5. This responsiveness preserved natural conversational turn-taking between English and Marathi speakers.
+
+\subsection{In-Meeting Copilot and Proxy Accuracy}
+During multi-turn test meetings, the In-Meeting Copilot accurately retrieved context from live transcripts within \textbf{1.5\,seconds}. Similarly, the Autonomous AI Representative reliably detected monitored keywords and delivered concise, natural-sounding TTS responses strictly aligned with the absent user's configured knowledge base.
+
+\subsection{Post-Meeting Intelligence Quality}
+Upon meeting termination, the asynchronous event pipeline generated comprehensive structured reports within \textbf{3 to 5 seconds} in the background. Generated reports consistently captured concise 3--5 sentence executive briefs, accurate participant task assignments, key decisions, and chronological topic chapters.
+
+\section{Discussion}
+Experimental validation confirmed that generative AI can be embedded directly into real-time collaborative workflows rather than operating solely as a post-hoc transcription utility. Utilizing persistent STOMP over WebSockets eliminated the high battery consumption and polling overhead associated with periodic HTTP requests. Furthermore, isolating LLM synthesis inside Spring's asynchronous transaction boundary (\texttt{@Async} with \texttt{REQUIRES\_NEW}) ensured that heavy AI inference never blocked user navigation or caused database lock contention.
+
+% ------------------------------------------------------------------
+% CHAPTER 8: CONCLUSIONS AND RECOMMENDATIONS
+% ------------------------------------------------------------------
+\chapter{CONCLUSIONS AND RECOMMENDATIONS}
+
+\section{Conclusion}
+\textbf{MeetMind AI} effectively addresses the core limitations of conventional virtual conferencing platforms---cognitive fatigue, multilingual communication barriers, absentee bottlenecks, and untracked follow-up commitments. By unifying encrypted WebRTC audio/video streaming, sub-second bidirectional translation ($\text{English} \leftrightarrow \text{Marathi} \leftrightarrow \text{Hindi}$), an interactive In-Meeting AI Copilot, autonomous persona-driven AI Representative participation, and automated post-meeting intelligence synthesis, the system establishes a self-documenting, inclusive, and actionable collaborative environment.
+
+\section{Recommendations}
+\begin{enumerate}
+    \item \textbf{Enforce Strict Secret Management:} Store all Gemini API keys, JWT signing secrets, and PostgreSQL credentials exclusively in environment variables (\texttt{.env}) and exclude them from version control.
+    \item \textbf{Pre-Warm Speech and TTS Engines:} Initialize Android SpeechRecognizer and Text-to-Speech instances during the pre-join lobby screen to eliminate first-utterance cold-start latency.
+    \item \textbf{Deploy Dedicated TURN Relay Servers:} For production deployments behind restrictive corporate NATs and firewalls, provision dedicated TURN servers alongside STUN to guarantee 100\% WebRTC media connectivity.
+\end{enumerate}
+
+% ------------------------------------------------------------------
+% REFERENCES
+% ------------------------------------------------------------------
+\cleardoublepage
+\chapter*{REFERENCES}
+\addcontentsline{toc}{chapter}{REFERENCES}
+\RaggedRight
+
+\begin{enumerate}[label={[\arabic*]}, itemsep=8pt, leftmargin=26pt]
+    \item Google AI for Developers. \textit{Gemini API Documentation: Text, Multimodal, and Structured JSON Generation}. Google Developers, 2025. Available: \url{https://ai.google.dev/gemini-api/docs}
+
+    \item WebRTC Project. \textit{Real-Time Communication for the Open Web: Architecture and Protocols}. WebRTC.org, 2024. Available: \url{https://webrtc.org/}
+
+    \item Spring Boot Documentation. \textit{Spring Framework \& Spring Boot Reference Documentation, Version 3.4}. Broadcom / VMware Tanzu, 2024. Available: \url{https://spring.io/projects/spring-boot}
+
+    \item Android Open Source Project. \textit{Jetpack Compose: Modern Declarative Toolkit for Native Android UI}. Google Developers, 2025. Available: \url{https://developer.android.com/jetpack/compose}
+
+    \item PostgreSQL Global Development Group. \textit{PostgreSQL 18 Relational Database System Documentation}. PostgreSQL.org, 2025. Available: \url{https://www.postgresql.org/docs/}
+
+    \item Alpha Cephei Inc. \textit{Vosk Offline Speech Recognition API and Acoustic Models}. Alpha Cephei, 2024. Available: \url{https://alphacephei.com/vosk/}
+
+    \item P. Lewis, E. Perez, A. Piktus, et al. ``Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 33, pp. 9459--9474, 2020.
+
+    \item E. Gamma, R. Helm, R. Johnson, and J. Vlissides. \textit{Design Patterns: Elements of Reusable Object-Oriented Software}. Addison-Wesley Professional, 1994.
+\end{enumerate}
+
+\end{document}

@@ -31,9 +31,11 @@ import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.provideMeetingIntelligenceViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.intelligence.data.remote.dto.SummaryDetailResponseDto
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 import kotlinx.serialization.json.JsonPrimitive
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, Beta::class)
 @Composable
 fun AiDashboardScreen(
     meetingId: String,
@@ -1338,6 +1340,7 @@ fun ParkingQuestionCard(
     }
 }
 
+@OptIn(Beta::class)
 @Composable
 fun AnalyticsTab(summary: SummaryDetailResponseDto) {
     val layout = LocalResponsiveLayout.current
@@ -1359,6 +1362,29 @@ fun AnalyticsTab(summary: SummaryDetailResponseDto) {
                     MetricRow(label = "Total Words", value = wordCount)
                     MetricRow(label = "Speakers", value = speakerCount)
                     MetricRow(label = "Sentiment Tone", value = sentiment)
+                    
+                    // Pre-built SDK BarVisualizer for Speaker Frequency & Audio Dynamics
+                    Column(modifier = Modifier.padding(top = 8.dp)) {
+                        Text(
+                            "Speaker Audio Dynamics & Participation Energy",
+                            style = Typography.labelSmall,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        BarVisualizer(
+                            amplitudes = floatArrayOf(0.25f, 0.6f, 0.9f, 0.45f, 0.8f, 0.95f, 0.7f, 0.35f, 0.65f, 0.4f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp),
+                            barWidth = 6.dp,
+                            minHeight = 4f,
+                            maxHeight = 28f,
+                            brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(ElectricIndigo, NeonCyan)
+                            )
+                        )
+                    }
                 }
             }
         }

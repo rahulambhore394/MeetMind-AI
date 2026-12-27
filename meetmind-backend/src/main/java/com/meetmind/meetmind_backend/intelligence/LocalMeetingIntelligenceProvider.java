@@ -501,8 +501,13 @@ public class LocalMeetingIntelligenceProvider implements MeetingIntelligenceProv
             TranscriptSegment first = chunk.get(0);
             TranscriptSegment last = chunk.get(chunk.size() - 1);
             long startMs = first.getStartMs();
+            // Defensive: chapter offsets are elapsed time, so a stray epoch value must not
+            // leak into the timeline (it renders as "29910445:49").
+            if (startMs < 0 || startMs > 24L * 60L * 60L * 1000L) {
+                startMs = (long) i * 60000L;
+            }
             long endMs = last.getEndMs() > 0 ? last.getEndMs() : (startMs + 60000L);
-            if (endMs <= startMs) endMs = startMs + 30000L;
+            if (endMs <= startMs || endMs > 24L * 60L * 60L * 1000L) endMs = startMs + 30000L;
 
             StringBuilder chunkText = new StringBuilder();
             for (TranscriptSegment s : chunk) {

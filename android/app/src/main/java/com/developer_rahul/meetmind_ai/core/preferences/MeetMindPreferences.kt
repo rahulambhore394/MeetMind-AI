@@ -29,12 +29,9 @@ class MeetMindPreferences private constructor(context: Context) {
     private val _noiseCancellation = MutableStateFlow(prefs.getBoolean(KEY_NOISE_CANCELLATION, true))
     val noiseCancellation: StateFlow<Boolean> = _noiseCancellation.asStateFlow()
 
-    // Appearance & Localization
-    private val _theme = MutableStateFlow(prefs.getString(KEY_THEME, "Dark Neon") ?: "Dark Neon")
+    // Appearance
+    private val _theme = MutableStateFlow(prefs.getString(KEY_THEME, "Dark") ?: "Dark")
     val theme: StateFlow<String> = _theme.asStateFlow()
-
-    private val _language = MutableStateFlow(prefs.getString(KEY_LANGUAGE, "English (US)") ?: "English (US)")
-    val language: StateFlow<String> = _language.asStateFlow()
 
     // Notifications
     private val _meetingReminders = MutableStateFlow(prefs.getBoolean(KEY_MEETING_REMINDERS, true))
@@ -55,22 +52,6 @@ class MeetMindPreferences private constructor(context: Context) {
 
     private val _transcriptionLanguage = MutableStateFlow(prefs.getString(KEY_TRANSCRIPTION_LANG, "English (US)") ?: "English (US)")
     val transcriptionLanguage: StateFlow<String> = _transcriptionLanguage.asStateFlow()
-
-    private val _speakerDiarization = MutableStateFlow(prefs.getBoolean(KEY_SPEAKER_DIARIZATION, true))
-    val speakerDiarization: StateFlow<Boolean> = _speakerDiarization.asStateFlow()
-
-    private val _saveLocalTranscripts = MutableStateFlow(prefs.getBoolean(KEY_SAVE_LOCAL_TRANSCRIPTS, true))
-    val saveLocalTranscripts: StateFlow<Boolean> = _saveLocalTranscripts.asStateFlow()
-
-    // AI Representative
-    private val _autoJoinWhenBusy = MutableStateFlow(prefs.getBoolean(KEY_AUTO_JOIN_BUSY, true))
-    val autoJoinWhenBusy: StateFlow<Boolean> = _autoJoinWhenBusy.asStateFlow()
-
-    private val _strictPrivacyMode = MutableStateFlow(prefs.getBoolean(KEY_STRICT_PRIVACY, false))
-    val strictPrivacyMode: StateFlow<Boolean> = _strictPrivacyMode.asStateFlow()
-
-    private val _aiProxyLatency = MutableStateFlow(prefs.getString(KEY_AI_PROXY_LATENCY, "Natural (1.5s)") ?: "Natural (1.5s)")
-    val aiProxyLatency: StateFlow<String> = _aiProxyLatency.asStateFlow()
 
     // Security & Privacy
     private val _passcodeLockEnabled = MutableStateFlow(prefs.getBoolean(KEY_PASSCODE_LOCK, false))
@@ -110,11 +91,6 @@ class MeetMindPreferences private constructor(context: Context) {
         prefs.edit().putString(KEY_THEME, theme).apply()
     }
 
-    fun setLanguage(language: String) {
-        _language.value = language
-        prefs.edit().putString(KEY_LANGUAGE, language).apply()
-    }
-
     fun setMeetingReminders(enabled: Boolean) {
         _meetingReminders.value = enabled
         prefs.edit().putBoolean(KEY_MEETING_REMINDERS, enabled).apply()
@@ -135,6 +111,16 @@ class MeetMindPreferences private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_SOUND_VIBRATION, enabled).apply()
     }
 
+    /**
+     * Mirrors the notification preferences stored on the server into local storage, so the switches
+     * shown in Settings match what the backend will actually deliver.
+     */
+    fun applyNotificationPreferences(meetingReminders: Boolean, aiInsights: Boolean, chatMessages: Boolean) {
+        setMeetingReminders(meetingReminders)
+        setAiSummaryAlerts(aiInsights)
+        setChatAlerts(chatMessages)
+    }
+
     fun setAutoTranscription(enabled: Boolean) {
         _autoTranscription.value = enabled
         prefs.edit().putBoolean(KEY_AUTO_TRANSCRIPTION, enabled).apply()
@@ -143,31 +129,6 @@ class MeetMindPreferences private constructor(context: Context) {
     fun setTranscriptionLanguage(lang: String) {
         _transcriptionLanguage.value = lang
         prefs.edit().putString(KEY_TRANSCRIPTION_LANG, lang).apply()
-    }
-
-    fun setSpeakerDiarization(enabled: Boolean) {
-        _speakerDiarization.value = enabled
-        prefs.edit().putBoolean(KEY_SPEAKER_DIARIZATION, enabled).apply()
-    }
-
-    fun setSaveLocalTranscripts(enabled: Boolean) {
-        _saveLocalTranscripts.value = enabled
-        prefs.edit().putBoolean(KEY_SAVE_LOCAL_TRANSCRIPTS, enabled).apply()
-    }
-
-    fun setAutoJoinWhenBusy(enabled: Boolean) {
-        _autoJoinWhenBusy.value = enabled
-        prefs.edit().putBoolean(KEY_AUTO_JOIN_BUSY, enabled).apply()
-    }
-
-    fun setStrictPrivacyMode(enabled: Boolean) {
-        _strictPrivacyMode.value = enabled
-        prefs.edit().putBoolean(KEY_STRICT_PRIVACY, enabled).apply()
-    }
-
-    fun setAiProxyLatency(latency: String) {
-        _aiProxyLatency.value = latency
-        prefs.edit().putString(KEY_AI_PROXY_LATENCY, latency).apply()
     }
 
     fun setPasscodeLockEnabled(enabled: Boolean) {
@@ -190,7 +151,6 @@ class MeetMindPreferences private constructor(context: Context) {
         private const val KEY_NOISE_CANCELLATION = "pref_noise_cancellation"
 
         private const val KEY_THEME = "pref_theme"
-        private const val KEY_LANGUAGE = "pref_language"
 
         private const val KEY_MEETING_REMINDERS = "pref_meeting_reminders"
         private const val KEY_AI_SUMMARY_ALERTS = "pref_ai_summary_alerts"
@@ -199,12 +159,6 @@ class MeetMindPreferences private constructor(context: Context) {
 
         private const val KEY_AUTO_TRANSCRIPTION = "pref_auto_transcription"
         private const val KEY_TRANSCRIPTION_LANG = "pref_transcription_lang"
-        private const val KEY_SPEAKER_DIARIZATION = "pref_speaker_diarization"
-        private const val KEY_SAVE_LOCAL_TRANSCRIPTS = "pref_save_local_transcripts"
-
-        private const val KEY_AUTO_JOIN_BUSY = "pref_auto_join_busy"
-        private const val KEY_STRICT_PRIVACY = "pref_strict_privacy"
-        private const val KEY_AI_PROXY_LATENCY = "pref_ai_proxy_latency"
 
         private const val KEY_PASSCODE_LOCK = "pref_passcode_lock"
         private const val KEY_BIOMETRIC_AUTH = "pref_biometric_auth"

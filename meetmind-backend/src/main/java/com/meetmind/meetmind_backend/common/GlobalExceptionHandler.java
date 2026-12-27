@@ -34,8 +34,40 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(ex, "Validation Failed", HttpStatus.BAD_REQUEST, request, errors);
     }
 
+    @ExceptionHandler(com.meetmind.meetmind_backend.translation.TranslationException.class)
+    public ResponseEntity<Object> handleTranslationException(Exception ex, WebRequest request) {
+        return buildErrorResponse(ex, ex.getMessage(), HttpStatus.BAD_REQUEST, request);
+    }
+
+    @ExceptionHandler({
+            org.springframework.http.converter.HttpMessageNotReadableException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class
+    })
+    public ResponseEntity<Object> handleBadRequest(Exception ex, WebRequest request) {
+        return buildErrorResponse(ex, "Malformed or missing request parameter/body", HttpStatus.BAD_REQUEST, request);
+    }
+
+    @ExceptionHandler(java.util.NoSuchElementException.class)
+    public ResponseEntity<Object> handleNotFound(Exception ex, WebRequest request) {
+        return buildErrorResponse(ex, ex.getMessage(), HttpStatus.NOT_FOUND, request);
+    }
+
+    @ExceptionHandler({
+            org.springframework.web.servlet.resource.NoResourceFoundException.class,
+            org.springframework.web.servlet.NoHandlerFoundException.class
+    })
+    public ResponseEntity<Object> handleUnroutedPath(Exception ex, WebRequest request) {
+        // A truncated or unknown path is a client mistake. Without this it fell through to the
+        // generic handler, so a mistyped URL was reported as a 500 and looked like a server fault.
+        return buildErrorResponse(ex, "No endpoint matches this path", HttpStatus.NOT_FOUND, request);
+    }
+
     @ExceptionHandler({RuntimeException.class, IllegalArgumentException.class})
     public ResponseEntity<Object> handleBusinessException(Exception ex, WebRequest request) {
+        // Log it: catching every RuntimeException here means a genuine server-side fault would
+        // otherwise be reported to the client as a 400 with no trace in the log.
+        log.warn("Business exception treated as 400: {}", ex.toString(), ex);
         return buildErrorResponse(ex, ex.getMessage(), HttpStatus.BAD_REQUEST, request);
     }
 

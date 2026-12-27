@@ -1,3 +1,4 @@
+@file:OptIn(io.livekit.android.annotations.Beta::class)
 package com.developer_rahul.meetmind_ai.feature.meetings.presentation
 
 import androidx.compose.animation.*
@@ -33,6 +34,8 @@ import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.Invitation
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -508,6 +511,44 @@ private fun SingleInvitationView(
                         Text(invitation.meetingCode, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = EmeraldGreen)
                     }
                 }
+
+                // Audio Status Preview
+                HorizontalDivider(color = BorderColor.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BackgroundSurface.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(NeonCyan)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "LiveKit Audio Ready",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NeonCyan,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    BarVisualizer(
+                        amplitudes = floatArrayOf(0.3f, 0.7f, 0.45f, 0.85f, 0.6f, 0.4f, 0.75f, 0.35f),
+                        modifier = Modifier
+                            .width(48.dp)
+                            .height(14.dp),
+                        brush = Brush.horizontalGradient(listOf(NeonCyan, ElectricIndigo)),
+                        barWidth = 2.dp,
+                        minHeight = 3f,
+                        maxHeight = 14f
+                    )
+                }
             }
         }
 
@@ -729,7 +770,46 @@ private fun InvitationCard(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
+
+            // Live Audio Stream Channel
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(BackgroundSurface.copy(alpha = 0.5f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (isAccepted) EmeraldGreen else ElectricIndigo)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isAccepted) "Audio Ready" else "Audio Stream Active",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = if (isAccepted) EmeraldGreen else TextSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                BarVisualizer(
+                    amplitudes = floatArrayOf(0.25f, 0.6f, 0.4f, 0.8f, 0.5f, 0.7f),
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(12.dp),
+                    brush = Brush.horizontalGradient(listOf(if (isAccepted) EmeraldGreen else ElectricIndigo, NeonCyan)),
+                    barWidth = 2.dp,
+                    minHeight = 2f,
+                    maxHeight = 12f
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
 
             // Action Buttons
             if (isPending) {

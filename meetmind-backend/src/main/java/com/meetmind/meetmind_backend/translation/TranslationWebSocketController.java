@@ -54,28 +54,19 @@ public class TranslationWebSocketController {
                 preferenceService.setUserLanguagePreference(meetingId, uid, message.targetLanguage());
             }
 
-            // Always process across all active target languages in the meeting so all participants receive translations
+            // Process once across all active target languages (including the requested
+            // language). Previously this also called translateAndBroadcast a second time
+            // with a null segmentId, which created a duplicate transcript segment for
+            // every live message.
             translationService.processLiveTranscriptSegment(
                     meetingId,
                     message.segmentId(),
                     message.sourceText(),
                     message.sourceLanguage(),
+                    message.targetLanguage(),
                     speaker,
                     message.timestamp()
             );
-
-            // Also guarantee that the speaker's requested targetLanguage is translated and broadcasted
-            if (message.targetLanguage() != null && !message.targetLanguage().isBlank()) {
-                translationService.translateAndBroadcast(
-                        meetingId,
-                        message.segmentId(),
-                        message.sourceText(),
-                        message.sourceLanguage(),
-                        message.targetLanguage(),
-                        speaker,
-                        message.timestamp()
-                );
-            }
 
             // Bridge verbal speech recognition into AI Proxy answering system
             if (message.sourceText() != null && !message.sourceText().isBlank()) {

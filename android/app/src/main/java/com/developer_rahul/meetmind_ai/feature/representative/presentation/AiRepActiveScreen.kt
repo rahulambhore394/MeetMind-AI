@@ -20,7 +20,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.components.*
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 
+@OptIn(Beta::class)
 @Composable
 fun AiRepActiveScreen(
     meetingTitle: String = "Weekly Team Planning",
@@ -105,19 +109,37 @@ fun AiRepActiveScreen(
         Spacer(modifier = Modifier.height(48.dp))
         
         MeetMindCard(isAiCard = true) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.GraphicEq, 
-                    null, 
-                    tint = NeonCyan,
-                    modifier = Modifier.alpha(alpha)
-                )
-                Spacer(Modifier.width(16.dp))
-                Text(
-                    "Analyzing live audio and transcription...", 
-                    style = Typography.bodyMedium, 
-                    color = TextPrimary,
-                    modifier = Modifier.alpha(alpha)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.GraphicEq, 
+                        null, 
+                        tint = NeonCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Analyzing live audio & proxy listening...", 
+                        style = Typography.bodyMedium, 
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                // Pre-built LiveKit SDK Voice Assistant Visualizer
+                VoiceAssistantBarVisualizer(
+                    agentState = AgentState.LISTENING,
+                    audioTrackRef = null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    barCount = 11,
+                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(NeonCyan, ElectricIndigo, NeonCyan)
+                    )
                 )
             }
         }

@@ -15,7 +15,8 @@ import kotlinx.coroutines.launch
 data class ProfileUiState(
     val userProfile: UserProfileDto? = null,
     val totalMeetingsCount: Int = 0,
-    val totalRecordingsCount: Int = 0,
+    val totalCompletedMeetingsCount: Int = 0,
+    val totalUpcomingMeetingsCount: Int = 0,
     val isLoading: Boolean = false,
     val error: String? = null,
     val isUpdating: Boolean = false,
@@ -74,12 +75,17 @@ class ProfileViewModel(
                 when (val result = meetingRepository.getAllMeetings()) {
                     is NetworkResult.Success -> {
                         val meetings = result.data
-                        val totalMeetings = meetings.size
-                        _uiState.update { 
+                        _uiState.update {
                             it.copy(
-                                totalMeetingsCount = totalMeetings,
-                                totalRecordingsCount = meetings.count { m -> m.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingStatus.ENDED }
-                            ) 
+                                totalMeetingsCount = meetings.size,
+                                totalCompletedMeetingsCount = meetings.count {
+                                    it.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingStatus.ENDED
+                                },
+                                totalUpcomingMeetingsCount = meetings.count {
+                                    it.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingStatus.SCHEDULED ||
+                                        it.status == com.developer_rahul.meetmind_ai.feature.meetings.domain.model.MeetingStatus.LIVE
+                                }
+                            )
                         }
                     }
                     else -> {}
@@ -91,25 +97,28 @@ class ProfileViewModel(
     fun updateProfile(name: String, email: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isUpdating = true, error = null, updateSuccess = false) }
+            val service = userApiService
+            if (service == null) {
+                _uiState.update {
+                    it.copy(isUpdating = false, error = "Profile editing is unavailable right now.")
+                }
+                return@launch
+            }
             try {
-                val updated = userApiService?.updateCurrentUser(UserProfileDto(name = name, email = email))
-                val finalProfile = updated ?: UserProfileDto(
-                    id = tokenProvider?.getUserId(),
-                    name = name,
-                    email = email
-                )
+                val updated = service.updateCurrentUser(UserProfileDto(name = name, email = email))
                 tokenProvider?.saveUserName(name)
                 tokenProvider?.saveUserEmail(email)
-                _uiState.update { it.copy(isUpdating = false, userProfile = finalProfile, updateSuccess = true) }
+                _uiState.update {
+                    it.copy(isUpdating = false, userProfile = updated, updateSuccess = true)
+                }
             } catch (e: Exception) {
-                val finalProfile = UserProfileDto(
-                    id = tokenProvider?.getUserId(),
-                    name = name,
-                    email = email
-                )
-                tokenProvider?.saveUserName(name)
-                tokenProvider?.saveUserEmail(email)
-                _uiState.update { it.copy(isUpdating = false, userProfile = finalProfile, updateSuccess = true) }
+                // The server rejected the change: report it instead of pretending it saved.
+                _uiState.update {
+                    it.copy(
+                        isUpdating = false,
+                        error = e.localizedMessage ?: "Could not save your profile. Please try again."
+                    )
+                }
             }
         }
     }

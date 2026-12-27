@@ -15,4 +15,6 @@ FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=builder /app/meetmind-backend/target/*.jar app.jar
 EXPOSE 8080
-ENTRYPOINT ["java", "-Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:prod}", "-jar", "app.jar"]
+# Use a shell-form entrypoint so ${SPRING_PROFILES_ACTIVE} is expanded at runtime.
+# (Exec-form ENTRYPOINT does NOT expand ${VAR} placeholders.)
+ENTRYPOINT ["sh", "-c", "exec java -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:-prod} -jar app.jar"]

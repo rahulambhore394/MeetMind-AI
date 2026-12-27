@@ -224,7 +224,7 @@ public class MeetingService {
         return toResponse(meeting, userId);
     }
 
-    @CacheEvict(value = "meetings", key = "#meetingId")
+    @CacheEvict(value = "meetings", allEntries = true)
     @Transactional
     public MeetingResponse startMeeting(
             Long meetingId,
@@ -309,7 +309,7 @@ public class MeetingService {
         return toResponse(savedMeeting, currentUserId);
     }
 
-    @CacheEvict(value = "meetings", key = "#meetingId")
+    @CacheEvict(value = "meetings", allEntries = true)
     @Transactional
     public MeetingResponse endMeeting(
             Long meetingId,
@@ -447,7 +447,7 @@ public class MeetingService {
     // GET SINGLE MEETING
     // ==========================================
 
-    @Cacheable(value = "meetings", key = "#meetingId")
+    @Cacheable(value = "meetings", key = "#meetingId + ':' + #userId")
     @Transactional(readOnly = true)
     public MeetingResponse getMeeting(Long meetingId, Long userId) {
 
@@ -471,7 +471,8 @@ public class MeetingService {
     // UPDATE MEETING
     // ==========================================
 
-    @CacheEvict(value = "meetings", key = "#meetingId")
+    @org.springframework.transaction.annotation.Transactional
+    @CacheEvict(value = "meetings", allEntries = true)
     public MeetingResponse updateMeeting(
             Long meetingId,
             UpdateMeetingRequest request,
@@ -498,6 +499,8 @@ public class MeetingService {
             );
         }
 
+        verifyHostOrCoHost(meeting, currentUserId);
+
         meeting.setTitle(request.getTitle());
         meeting.setDescription(request.getDescription());
         meeting.setScheduledAt(request.getScheduledAt());
@@ -514,7 +517,7 @@ public class MeetingService {
     // ==========================================
 
     @Transactional
-    @CacheEvict(value = "meetings", key = "#meetingId")
+    @CacheEvict(value = "meetings", allEntries = true)
     public void deleteMeeting(
             Long meetingId,
             Long currentUserId
@@ -564,6 +567,24 @@ public class MeetingService {
 
         if (!hostId.equals(currentUserId)) {
 
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only the meeting host can perform this action"
+            );
+        }
+    }
+
+    private void verifyHostOrCoHost(
+            Meeting meeting,
+            Long currentUserId
+    ) {
+        if (meeting.getHost() != null && meeting.getHost().getId().equals(currentUserId)) {
+            return;
+        }
+        boolean coHost = participantRepository.findByMeetingIdAndUserId(meeting.getId(), currentUserId)
+                .map(p -> p.getRole() == ParticipantRole.HOST || p.getRole() == ParticipantRole.CO_HOST)
+                .orElse(false);
+        if (!coHost) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
                     "Only the meeting host can perform this action"
@@ -643,6 +664,9 @@ public class MeetingService {
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found with id: " + userId));
+
+        // Only participants/hosts of THIS meeting may obtain media credentials.
+        verifyParticipantOrHost(meeting, userId);
 
         ParticipantRole role = ParticipantRole.PARTICIPANT;
         if (meeting.getHost() != null && meeting.getHost().getId().equals(userId)) {

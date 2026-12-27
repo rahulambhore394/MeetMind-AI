@@ -21,17 +21,14 @@ import com.developer_rahul.meetmind_ai.core.ui.components.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.ViewModelFactory
-import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.ParticipantRole
 import com.developer_rahul.meetmind_ai.feature.meetings.domain.model.ParticipantStatus
 import com.developer_rahul.meetmind_ai.feature.meetings.presentation.MeetingViewModel
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.ui.BarVisualizer
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, Beta::class)
 @Composable
 fun ParticipantsScreen(
     meetingId: String,
@@ -121,6 +118,7 @@ fun ParticipantsScreen(
     }
 }
 
+@OptIn(Beta::class)
 @Composable
 fun ParticipantItem(
     name: String,
@@ -155,7 +153,17 @@ fun ParticipantItem(
                     Text(name, style = Typography.titleSmall, color = TextPrimary)
                     if (isOnline) {
                         Spacer(modifier = Modifier.width(8.dp))
-                        Box(modifier = Modifier.size(8.dp).background(EmeraldGreen, CircleShape))
+                        // Pre-built SDK BarVisualizer wave for active participant
+                        BarVisualizer(
+                            amplitudes = if (isAi) floatArrayOf(0.4f, 0.8f, 0.5f, 0.9f) else floatArrayOf(0.3f, 0.7f, 0.9f, 0.4f),
+                            modifier = Modifier
+                                .width(20.dp)
+                                .height(12.dp),
+                            barWidth = 2.dp,
+                            minHeight = 3f,
+                            maxHeight = 12f,
+                            brush = androidx.compose.ui.graphics.SolidColor(if (isAi) NeonCyan else EmeraldGreen)
+                        )
                     }
                     if (status == ParticipantStatus.INVITED) {
                         Spacer(modifier = Modifier.width(8.dp))

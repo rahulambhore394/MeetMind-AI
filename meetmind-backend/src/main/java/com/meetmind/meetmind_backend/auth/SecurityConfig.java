@@ -3,6 +3,8 @@ package com.meetmind.meetmind_backend.auth;
 
 import com.meetmind.meetmind_backend.auth.jwt.JwtAuthenticationFilter;
 
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -27,12 +29,19 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final com.meetmind.meetmind_backend.config.ManagementTokenFilter managementTokenFilter;
+    private final String corsAllowedOrigins;
 
     public SecurityConfig(
-            JwtAuthenticationFilter jwtAuthenticationFilter
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            com.meetmind.meetmind_backend.config.ManagementTokenFilter managementTokenFilter,
+            @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000,http://localhost:8080}")
+            String corsAllowedOrigins
     ) {
         this.jwtAuthenticationFilter =
                 jwtAuthenticationFilter;
+        this.managementTokenFilter = managementTokenFilter;
+        this.corsAllowedOrigins = corsAllowedOrigins;
     }
 
 
@@ -102,6 +111,21 @@ public class SecurityConfig {
                 )
 
 
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                            response.setContentType("application/json");
+                            response.getWriter().write(
+                                    "{\"status\":401,\"error\":\"Unauthorized\",\"message\":\"Authentication required\"}");
+                        })
+                        .accessDeniedHandler((request, response, accessDeniedException) -> {
+                            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                            response.setContentType("application/json");
+                            response.getWriter().write(
+                                    "{\"status\":403,\"error\":\"Forbidden\",\"message\":\"Access Denied\"}");
+                        })
+                )
+
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
@@ -109,9 +133,18 @@ public class SecurityConfig {
                 )
 
 
+                // The JWT filter has to be added first: addFilterBefore() resolves the anchor class
+                // against the filters already registered on this chain.
                 .addFilterBefore(
                         jwtAuthenticationFilter,
                         UsernamePasswordAuthenticationFilter.class
+                )
+
+                // Runs ahead of the JWT filter so a scrape token authenticates the request before
+                // an (invalid) JWT is inspected, and keeps /actuator/** closed to everyone else.
+                .addFilterBefore(
+                        managementTokenFilter,
+                        JwtAuthenticationFilter.class
                 );
 
 
@@ -121,12 +154,18 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        // In production, these should be loaded from configuration
-        configuration.setAllowedOriginPatterns(Arrays.asList("*"));
+        java.util.List<String> origins = Arrays.stream(corsAllowedOrigins.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        boolean wildcard = origins.contains("*");
+        configuration.setAllowedOriginPatterns(origins);
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Requested-With", "Accept", "Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers"));
         configuration.setExposedHeaders(Arrays.asList("Access-Control-Allow-Origin", "Access-Control-Allow-Credentials"));
-        configuration.setAllowCredentials(true);
+        // Browsers reject credentialed requests with a wildcard origin, so only enable
+        // credentials when an explicit origin allow-list is configured.
+        configuration.setAllowCredentials(!wildcard);
         configuration.setMaxAge(3600L);
         
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

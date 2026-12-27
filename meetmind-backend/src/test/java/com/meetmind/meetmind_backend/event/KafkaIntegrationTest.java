@@ -19,6 +19,7 @@ import com.meetmind.meetmind_backend.user.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -42,7 +43,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(properties = {
         "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}",
-        "spring.embedded.kafka.kraft=false",
         "spring.kafka.enabled=true",
         "spring.kafka.listener.auto-startup=true"
 })
@@ -65,6 +65,11 @@ import static org.junit.jupiter.api.Assertions.*;
                 "transaction.state.log.num.partitions=1",
                 "transaction.state.log.min.isr=1"
         }
+)
+@EnabledIfSystemProperty(
+        named = "meetmind.kafka.it",
+        matches = "true",
+        disabledReason = "Embedded Kafka is opt-in (mvn test -Dmeetmind.kafka.it=true); it needs a host where embedded brokers can bind."
 )
 public class KafkaIntegrationTest {
 

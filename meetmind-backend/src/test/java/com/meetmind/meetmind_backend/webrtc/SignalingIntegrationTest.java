@@ -147,12 +147,12 @@ public class SignalingIntegrationTest {
     }
 
     @Test
-    void testWebRtcIceServers_Unauthenticated_Returns403() {
+    void testWebRtcIceServers_Unauthenticated_Returns401() {
         ResponseEntity<Object> response = restTemplate.getForEntity(
                 "/api/webrtc/ice-servers",
                 Object.class
         );
-        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
     }
 
     @Test

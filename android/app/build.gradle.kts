@@ -1,7 +1,59 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+// ---------------------------------------------------------------------------
+// Build-time configuration (never hard-code server URLs or signing keys here).
+//
+// Resolution order: local.properties -> -P gradle property -> environment var -> default.
+//   MEETMIND_BASE_URL_DEBUG=http://10.0.2.2:8080/
+//   MEETMIND_BASE_URL_RELEASE=https://api.example.com/
+//   MEETMIND_KEYSTORE_FILE=C:/keys/release.jks
+//   MEETMIND_KEYSTORE_PASSWORD=****
+//   MEETMIND_KEY_ALIAS=meetmind
+//   MEETMIND_KEY_PASSWORD=****
+// ---------------------------------------------------------------------------
+val localBuildProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun buildValue(key: String, default: String): String =
+    localBuildProperties.getProperty(key)
+        ?: System.getenv(key)
+        ?: default
+
+val baseUrlDebug = providers.gradleProperty("MEETMIND_BASE_URL_DEBUG").orNull
+    ?: buildValue("MEETMIND_BASE_URL_DEBUG", "http://10.0.2.2:8080/")
+val baseUrlRelease = providers.gradleProperty("MEETMIND_BASE_URL_RELEASE").orNull
+    ?: buildValue("MEETMIND_BASE_URL_RELEASE", "https://api.meetmind.app/")
+val releaseKeystorePath = providers.gradleProperty("MEETMIND_KEYSTORE_FILE").orNull
+    ?: buildValue("MEETMIND_KEYSTORE_FILE", "")
+
+// A release APK that points at a non-existent host or is signed with the debug key
+// must never be shipped silently. Both are logged loudly at configuration time.
+val placeholderReleaseUrl = baseUrlRelease.contains("api.meetmind.app")
+if (placeholderReleaseUrl) {
+    logger.warn(
+        "[MeetMind] MEETMIND_BASE_URL_RELEASE is not set — the release build will target " +
+            "$baseUrlRelease (placeholder). Set it in local.properties or via -P for a real deployment."
+    )
+}
+if (releaseKeystorePath.isBlank()) {
+    logger.warn(
+        "[MeetMind] MEETMIND_KEYSTORE_FILE is not set — the release build will be signed with the " +
+            "debug keystore and must not be uploaded to a store."
+    )
+}
+if (!file("google-services.json").exists()) {
+    logger.warn(
+        "[MeetMind] app/google-services.json is missing — Firebase Cloud Messaging push delivery " +
+            "is disabled in this build. Add the file from the Firebase console to enable push."
+    )
 }
 
 android {
@@ -12,28 +64,52 @@ android {
         applicationId = "com.developer_rahul.meetmind_ai"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = buildValue("MEETMIND_VERSION_CODE", "1").toIntOrNull() ?: 1
+        versionName = buildValue("MEETMIND_VERSION_NAME", "1.0")
         multiDexEnabled = true
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "BASE_URL", "\"http://10.232.5.113:8080/\"")
+        // Defaults target the emulator loopback; override for real devices / prod.
+        buildConfigField("String", "BASE_URL", "\"$baseUrlDebug\"")
+        // Release builds must not allow cleartext HTTP; debug builds keep it for local servers.
+        manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config_debug"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (releaseKeystorePath.isNotBlank() && file(releaseKeystorePath).exists()) {
+                storeFile = file(releaseKeystorePath)
+                storePassword = providers.gradleProperty("MEETMIND_KEYSTORE_PASSWORD").orNull
+                    ?: buildValue("MEETMIND_KEYSTORE_PASSWORD", "")
+                keyAlias = providers.gradleProperty("MEETMIND_KEY_ALIAS").orNull
+                    ?: buildValue("MEETMIND_KEY_ALIAS", "")
+                keyPassword = providers.gradleProperty("MEETMIND_KEY_PASSWORD").orNull
+                    ?: buildValue("MEETMIND_KEY_PASSWORD", "")
+            }
+        }
     }
 
     buildTypes {
         debug {
-            buildConfigField("String", "BASE_URL", "\"http://10.232.5.113:8080/\"")
+            buildConfigField("String", "BASE_URL", "\"$baseUrlDebug\"")
+            manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config_debug"
         }
         release {
-            buildConfigField("String", "BASE_URL", "\"http://10.232.5.113:8080/\"")
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            // HTTPS is mandatory in production builds.
+            buildConfigField("String", "BASE_URL", "\"$baseUrlRelease\"")
+            manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_config"
+            isMinifyEnabled = true
+            isShrinkResources = true
+            val releaseSigning = signingConfigs.getByName("release")
+            // Fall back to the debug key only when no release keystore is configured,
+            // so that local/CI verification builds still succeed.
+            signingConfig = if (releaseSigning.storeFile != null) releaseSigning else signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         compose = true
@@ -46,6 +122,12 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+    lint {
+        // Lint runs as its own CI task; it must not block or need extra artifacts
+        // when assembling a release build.
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 }
 
@@ -71,6 +153,9 @@ dependencies {
 
     // Security
     implementation(libs.androidx.security.crypto)
+    // App lock (biometric / device credential)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment.ktx)
 
     // WorkManager
     implementation(libs.androidx.work.runtime.ktx)

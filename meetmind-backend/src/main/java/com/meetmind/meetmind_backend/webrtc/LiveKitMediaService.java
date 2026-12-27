@@ -11,7 +11,9 @@ import io.livekit.server.RoomJoin;
 import io.livekit.server.RoomName;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 
@@ -27,6 +29,12 @@ public class LiveKitMediaService {
     }
 
     public MediaTokenResponse generateMediaToken(Meeting meeting, User user, ParticipantRole role) {
+        if (isBlank(liveKitProperties.getUrl())
+                || isBlank(liveKitProperties.getApiKey())
+                || isBlank(liveKitProperties.getApiSecret())) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "LiveKit is not configured. Set LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET.");
+        }
         AccessToken token = new AccessToken(liveKitProperties.getApiKey(), liveKitProperties.getApiSecret());
         String participantId = user.getId().toString();
         String displayName = (user.getName() != null && !user.getName().isBlank()) ? user.getName() : user.getEmail();
@@ -67,5 +75,9 @@ public class LiveKitMediaService {
                 permissions,
                 expiresAt
         );
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

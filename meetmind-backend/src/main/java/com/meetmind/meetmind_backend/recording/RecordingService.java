@@ -1,5 +1,6 @@
 package com.meetmind.meetmind_backend.recording;
 
+import com.meetmind.meetmind_backend.event.SpringMeetingEndedEvent;
 import com.meetmind.meetmind_backend.meeting.Meeting;
 import com.meetmind.meetmind_backend.meeting.MeetingRepository;
 import com.meetmind.meetmind_backend.meeting.MeetingStatus;
@@ -7,17 +8,15 @@ import com.meetmind.meetmind_backend.participant.ParticipantRepository;
 import com.meetmind.meetmind_backend.user.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -30,20 +29,20 @@ public class RecordingService {
     private final MeetingRepository meetingRepository;
     private final ParticipantRepository participantRepository;
     private final ApplicationEventPublisher eventPublisher;
-
-    @Value("${recording.storage-dir:uploads/recordings}")
-    private String storageDir;
+    private final com.meetmind.meetmind_backend.recording.storage.RecordingStorage recordingStorage;
 
     public RecordingService(
             RecordingRepository recordingRepository,
             MeetingRepository meetingRepository,
             ParticipantRepository participantRepository,
-            ApplicationEventPublisher eventPublisher
+            ApplicationEventPublisher eventPublisher,
+            com.meetmind.meetmind_backend.recording.storage.RecordingStorage recordingStorage
     ) {
         this.recordingRepository = recordingRepository;
         this.meetingRepository = meetingRepository;
         this.participantRepository = participantRepository;
         this.eventPublisher = eventPublisher;
+        this.recordingStorage = recordingStorage;
     }
 
     public MeetingRecording startRecording(Long meetingId, User user) {
@@ -110,21 +109,12 @@ public class RecordingService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot upload empty file");
         }
 
-        // Ensure directories exist
-        Path uploadPath = Path.of(storageDir);
-        if (!Files.exists(uploadPath)) {
-            Files.createDirectories(uploadPath);
-        }
-
-        // Determine filename
+        // The bytes go wherever the configured storage backend keeps them (a local directory in
+        // development, an object store in production) and the row keeps only the reference.
         String extension = getFileExtension(file.getOriginalFilename());
-        String filename = recordingId + "." + extension;
-        Path targetLocation = uploadPath.resolve(filename);
+        String reference = recordingStorage.store(recordingId, extension, file.getInputStream());
 
-        // Copy file securely
-        Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
-
-        recording.setStoragePath(targetLocation.toString());
+        recording.setStoragePath(reference);
         recording.setStatus(RecordingStatus.COMPLETED);
 
         MeetingRecording saved = recordingRepository.save(recording);
@@ -161,16 +151,39 @@ public class RecordingService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Recording does not belong to this meeting");
         }
 
-        if (recording.getStatus() != RecordingStatus.COMPLETED || recording.getStoragePath() == null) {
+        // Playback only needs the bytes. Tying it to COMPLETED made the audio unplayable while
+        // transcription was still running and permanently unavailable if transcription failed.
+        if (recording.getStoragePath() == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recording file is not available");
         }
 
-        Path filePath = Path.of(recording.getStoragePath());
-        if (!Files.exists(filePath)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recording file does not exist on disk");
+        try {
+            return recordingStorage.localCopy(recording.getStoragePath());
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recording file is not available");
         }
+    }
 
-        return filePath;
+    /**
+     * Closes any orphaned STARTED recordings when a meeting ends so they do not
+     * remain stuck in STARTED state or trigger 404/409 errors later.
+     */
+    @EventListener
+    public void onMeetingEnded(SpringMeetingEndedEvent event) {
+        if (event == null || event.getMeetingId() == null) {
+            return;
+        }
+        recordingRepository.findByMeetingIdAndStatus(event.getMeetingId(), RecordingStatus.STARTED)
+                .ifPresent(recording -> {
+                    log.info("Closing orphaned STARTED recording {} for ended meeting {}",
+                            recording.getId(), event.getMeetingId());
+                    recording.setEndedAt(LocalDateTime.now());
+                    if (recording.getStartedAt() != null) {
+                        recording.setDuration(Duration.between(recording.getStartedAt(), recording.getEndedAt()).toSeconds());
+                    }
+                    recording.setStatus(RecordingStatus.FAILED);
+                    recordingRepository.save(recording);
+                });
     }
 
     private Meeting getMeeting(Long meetingId) {
@@ -197,7 +210,14 @@ public class RecordingService {
         if (filename == null || filename.lastIndexOf('.') == -1) {
             return "mp4";
         }
-        return filename.substring(filename.lastIndexOf('.') + 1);
+        String raw = filename.substring(filename.lastIndexOf('.') + 1);
+        // Only keep a short alphanumeric suffix: the client-supplied name must never
+        // contribute separators or traversal sequences to the stored path.
+        String safe = raw.replaceAll("[^A-Za-z0-9]", "");
+        if (safe.isBlank() || safe.length() > 10) {
+            return "mp4";
+        }
+        return safe.toLowerCase();
     }
 
     /**

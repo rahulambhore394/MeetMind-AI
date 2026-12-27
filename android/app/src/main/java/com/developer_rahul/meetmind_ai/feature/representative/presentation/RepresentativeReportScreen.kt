@@ -1,3 +1,4 @@
+@file:OptIn(io.livekit.android.annotations.Beta::class)
 package com.developer_rahul.meetmind_ai.feature.representative.presentation
 
 import androidx.compose.foundation.layout.*
@@ -18,6 +19,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.developer_rahul.meetmind_ai.core.designsystem.*
 import com.developer_rahul.meetmind_ai.core.ui.components.*
 import com.developer_rahul.meetmind_ai.core.ui.provideRepresentativeReportViewModelFactory
+import io.livekit.android.annotations.Beta
+import io.livekit.android.compose.state.AgentState
+import io.livekit.android.compose.ui.audio.VoiceAssistantBarVisualizer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,7 +107,24 @@ private fun ReportSection(title: String, items: List<String>) {
         Spacer(modifier = Modifier.height(12.dp))
         items.forEach { item ->
             MeetMindCard(modifier = Modifier.padding(bottom = 8.dp)) {
-                Text(item, style = Typography.bodyMedium, color = TextPrimary)
+                Column {
+                    Text(item, style = Typography.bodyMedium, color = TextPrimary)
+                    if (title.contains("Questions", ignoreCase = true)) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        // Pre-built SDK Voice Visualizer for spoken AI answers
+                        VoiceAssistantBarVisualizer(
+                            agentState = AgentState.SPEAKING,
+                            audioTrackRef = null,
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(18.dp),
+                            barCount = 7,
+                            brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(NeonCyan, PurpleViolet)
+                            )
+                        )
+                    }
+                }
             }
         }
     }

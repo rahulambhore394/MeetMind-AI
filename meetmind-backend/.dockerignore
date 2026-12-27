@@ -1,0 +1,19 @@
+# Recordings are runtime data (mounted as a volume), never part of a build context.
+uploads/
+
+# JVM crash dumps and service logs from local runs.
+hs_err_pid*.log
+replay_pid*.log
+*.log
+
+# Keep the packaged jar (Dockerfile.runtime copies it) and drop the rest of the build output.
+target/*.original
+target/classes/
+target/test-classes/
+target/generated-sources/
+target/generated-test-sources/
+target/surefire-reports/
+target/maven-*/
+target/maven-status/
+target/archive-tmp/
+target/test-*/

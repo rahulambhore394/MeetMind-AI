@@ -160,6 +160,7 @@ public class LiveTranslationService {
             Long segmentId,
             String sourceText,
             String sourceLanguage,
+            String requestedTargetLanguage,
             String speaker,
             Long timestamp) {
         if (segmentId == null && sourceText != null && !sourceText.isBlank()) {
@@ -179,6 +180,11 @@ public class LiveTranslationService {
         // Always include default English so non-regional or default listeners receive
         // translations
         activeTargetLanguages.add("en");
+        // Ensure the explicitly requested target language is honoured even if the
+        // preference store (Redis) is unavailable.
+        if (requestedTargetLanguage != null && !requestedTargetLanguage.isBlank()) {
+            activeTargetLanguages.add(requestedTargetLanguage.trim().toLowerCase());
+        }
 
         List<LiveTranslation> results = new ArrayList<>();
         for (String targetLang : activeTargetLanguages) {
@@ -233,7 +239,24 @@ public class LiveTranslationService {
         segment.setSegmentIndex(nextIndex);
         segment.setText(sourceText.trim());
         segment.setSpeaker(speaker != null && !speaker.isBlank() ? speaker.trim() : "Speaker");
-        long start = (timestamp != null && timestamp > 0) ? timestamp : System.currentTimeMillis();
+        // startMs/endMs must be OFFSETS from the start of the meeting, not wall-clock
+        // epoch millis. Storing an epoch value corrupts chapter time ranges (e.g.
+        // "29910370:54"). Compute a safe offset relative to the meeting/transcript start.
+        long nowMs = (timestamp != null && timestamp > 0) ? timestamp : System.currentTimeMillis();
+        java.time.LocalDateTime baseTime = null;
+        var meetingOpt = meetingRepository.findById(meetingId);
+        if (meetingOpt.isPresent() && meetingOpt.get().getStartedAt() != null) {
+            baseTime = meetingOpt.get().getStartedAt();
+        } else if (transcript.getCreatedAt() != null) {
+            baseTime = transcript.getCreatedAt();
+        }
+        long start;
+        if (baseTime != null) {
+            long baseMs = baseTime.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            start = Math.max(0L, nowMs - baseMs);
+        } else {
+            start = (long) nextIndex * 5000L;
+        }
         segment.setStartMs(start);
         segment.setEndMs(start + 1500L);
         segment.setConfidence(0.95);
@@ -284,7 +307,7 @@ public class LiveTranslationService {
         return translationRepository.findByMeetingIdOrderByCreatedAtAsc(meetingId);
     }
 
-    private void verifyAccess(Long meetingId, Long userId) {
+    public void verifyAccess(Long meetingId, Long userId) {
         boolean isMeetingPresent = meetingRepository.existsById(meetingId);
         if (!isMeetingPresent) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Meeting not found");

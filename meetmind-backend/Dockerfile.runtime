@@ -1,0 +1,16 @@
+# Runtime-only backend image: expects target/*.jar to already exist.
+#
+# `mvnw package` on the host is far faster than the multi-stage Dockerfile, which re-downloads the
+# whole Maven repository inside a cold build container. CI still uses ./Dockerfile.
+FROM eclipse-temurin:21-jre
+
+# ffmpeg normalises recordings to 16 kHz mono before transcription (optional at runtime, required
+# for consistent audio quality). curl exists so the compose healthcheck can probe /actuator/health.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY target/*.jar app.jar
+EXPOSE 8080
+ENTRYPOINT ["sh", "-c", "exec java -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:-prod} -jar app.jar"]
